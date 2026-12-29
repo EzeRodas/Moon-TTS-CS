@@ -17,6 +17,7 @@ namespace MoonTTS.Avalonia.ViewModels.Settings;
         - ModelStatusItem (Class)
         - EngineManagementViewModel(DownloadManager?, Action<ModelId, bool>, Func<ModelId, Task>, Func<Task>, Action, Action<string>)
         - Load() : void
+        - FindLiveItem(ModelId) : ModelStatusItem?
         - RescanEngines() : void
         - DownloadModelAsync(ModelStatusItem) : Task
         - CancelDownload(ModelStatusItem) : void
@@ -109,6 +110,7 @@ public partial class EngineManagementViewModel : ViewModelBase
     private readonly Action _onEnginesRescanned;
     private readonly Action<string> _showStatus;
     private readonly Dictionary<ModelId, CancellationTokenSource> _activeDownloads = new();
+    private readonly Dictionary<ModelId, double> _activeProgress = new();
 
     public ObservableCollection<ModelStatusItem> ModelStatuses { get; } = new();
 
@@ -180,7 +182,7 @@ public partial class EngineManagementViewModel : ViewModelBase
                     IsDownloaded = _downloadManager.IsModelDownloaded(model.Id),
                     HasDownloadableFiles = model.DownloadFiles.Count > 0,
                     IsDownloading = _activeDownloads.ContainsKey(model.Id),
-                    Progress = 0,
+                    Progress = _activeProgress.TryGetValue(model.Id, out double activeProgress) ? activeProgress : 0,
                     SizeTag = model.Size.HasValue ? string.Format(L.Strings.SizeTagFormat, model.Size.Value) : null,
                     RamUsageTag = model.RamUsage.HasValue ? string.Format(L.Strings.RamUsageTagFormat, model.RamUsage.Value) : null,
                     CpuUsageTag = !string.IsNullOrEmpty(model.CpuUsage) ? string.Format(L.Strings.CpuUsageTagFormat, model.CpuUsage) : null,
@@ -194,6 +196,10 @@ public partial class EngineManagementViewModel : ViewModelBase
             }
         }
     }
+
+    /* Resolves the current ModelStatusItem matching the given model ID after a Load() rebuild */
+    private ModelStatusItem? FindLiveItem(ModelId modelId) =>
+        ModelStatuses.FirstOrDefault(m => !m.IsSeparator && m.Model == modelId);
 
     /* Re-scans the engines directory on disk and refreshes model dropdowns and status cards */
     [RelayCommand]
@@ -214,44 +220,57 @@ public partial class EngineManagementViewModel : ViewModelBase
         if (_downloadManager == null || item == null || item.IsSeparator || item.IsDownloading)
             return;
 
+        ModelId modelId = item.Model;
         var cts = new CancellationTokenSource();
-        _activeDownloads[item.Model] = cts;
+        _activeDownloads[modelId] = cts;
+        _activeProgress[modelId] = 0;
         item.IsDownloading = true;
         item.Progress = 0;
 
         try
         {
-            var progress = new Progress<double>(p => item.Progress = p);
-            var result = await _downloadManager.DownloadModelAsync(item.Model, progress, cts.Token);
-            item.IsDownloaded = result.IsSuccess;
+            var progress = new Progress<double>(p =>
+            {
+                _activeProgress[modelId] = p;
+                (FindLiveItem(modelId) ?? item).Progress = p;
+            });
+            var result = await _downloadManager.DownloadModelAsync(modelId, progress, cts.Token);
+            (FindLiveItem(modelId) ?? item).IsDownloaded = result.IsSuccess;
 
             if (result.IsSuccess)
             {
-                _onDownloadStateChanged(item.Model, true);
+                _onDownloadStateChanged(modelId, true);
                 await _refreshVoicesAsync();
             }
             else if (!cts.IsCancellationRequested)
             {
-                AppLogger.Error("EngineManagementViewModel", $"Model download failed for '{item.Model}': {result.ErrorMessage}", result.Exception);
+                AppLogger.Error("EngineManagementViewModel", $"Model download failed for '{modelId}': {result.ErrorMessage}", result.Exception);
                 _showStatus(result.ErrorMessage ?? L.Strings.ModelDownloadFailed);
             }
         }
         catch (OperationCanceledException)
         {
-            item.IsDownloaded = false;
+            (FindLiveItem(modelId) ?? item).IsDownloaded = false;
         }
         catch (Exception ex)
         {
-            item.IsDownloaded = false;
-            AppLogger.Error("EngineManagementViewModel", $"Model download exception for '{item.Model}'", ex);
+            (FindLiveItem(modelId) ?? item).IsDownloaded = false;
+            AppLogger.Error("EngineManagementViewModel", $"Model download exception for '{modelId}'", ex);
             _showStatus(ex.Message);
         }
         finally
         {
-            if (_activeDownloads.TryGetValue(item.Model, out var active) && ReferenceEquals(active, cts))
-                _activeDownloads.Remove(item.Model);
+            if (_activeDownloads.TryGetValue(modelId, out var active) && ReferenceEquals(active, cts))
+            {
+                _activeDownloads.Remove(modelId);
+                _activeProgress.Remove(modelId);
+            }
             cts.Dispose();
-            item.IsDownloading = false;
+            ModelStatusItem? liveItem = FindLiveItem(modelId);
+            if (liveItem != null)
+                liveItem.IsDownloading = false;
+            if (!ReferenceEquals(liveItem, item))
+                item.IsDownloading = false;
         }
     }
 

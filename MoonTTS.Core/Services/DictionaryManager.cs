@@ -58,8 +58,13 @@ public class DictionaryManager
             return Result.Failure($"Dictionary has reached its maximum limit of {AppConstants.MaxDictionaryEntries} entries.");
 
 
-        string trimmedOriginal = TrimString(original, MaxLength);
-        string trimmedSpelling = TrimString(spelling, MaxLength);
+        string trimmedOriginal = TrimString(original.Trim(), MaxLength);
+        string trimmedSpelling = TrimString(spelling.Trim(), MaxLength);
+
+        if (string.IsNullOrWhiteSpace(trimmedOriginal))
+            return Result.Failure("Original word cannot be empty.");
+        if (string.IsNullOrWhiteSpace(trimmedSpelling))
+            return Result.Failure("Replacement spelling cannot be empty.");
 
         if (HasConflictingEntry(_repo.DictionaryEntries, trimmedOriginal, caseSensitive, excludeId: null))
             return Result.Failure($"An entry for '{trimmedOriginal}' already exists.");

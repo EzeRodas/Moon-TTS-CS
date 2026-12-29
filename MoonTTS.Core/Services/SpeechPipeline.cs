@@ -22,6 +22,7 @@ namespace MoonTTS.Core.Services;
         - PlayWavFileAsync(string wavPath, CancellationToken cancellationToken) : Task<Result>
         - PlayWavFileWithInfoAsync(string wavPath, CancellationToken cancellationToken) : Task<Result<(TimeSpan Duration, int PcmBytes)>>
         - PlayWavCoreAsync(string wavPath, CancellationToken sessionToken) : Task<Result<(TimeSpan Duration, int PcmBytes)>>
+        - StopPlayerIfSessionActive(CancellationTokenSource sessionCts) : void
         - Pause() : void
         - Resume() : void
         - Stop() : void
@@ -130,9 +131,19 @@ public class SpeechPipeline : ISpeechPipeline
         var sw = Stopwatch.StartNew();
         TimeSpan firstChunkLatency = TimeSpan.Zero;
         var sessionToken = sessionCts.Token;
+        string? previousVoice = null;
+        bool voiceOverridden = false;
 
         try
         {
+            if (!string.IsNullOrWhiteSpace(options.Voice) &&
+                !string.Equals(engine.ActiveVoice, options.Voice, StringComparison.Ordinal))
+            {
+                previousVoice = engine.ActiveVoice;
+                engine.ActiveVoice = options.Voice;
+                voiceOverridden = true;
+            }
+
             string processedText = options.ApplyDictionary
                 ? _dictionaryManager.ReplaceText(rawText)
                 : rawText;
@@ -156,7 +167,7 @@ public class SpeechPipeline : ISpeechPipeline
                         var replay = await PlayWavCoreAsync(wavPathRes.Value, sessionToken);
                         if (sessionToken.IsCancellationRequested)
                         {
-                            _audioPlayer.Stop();
+                            StopPlayerIfSessionActive(sessionCts);
                             return Result<SpeechResult>.Failure(CancelledMessage);
                         }
                         if (replay.IsFailure)
@@ -250,6 +261,16 @@ public class SpeechPipeline : ISpeechPipeline
                     try { await producerTask; } catch { /* Expected cancellation */ }
                     return Result<SpeechResult>.Failure(playResult.ErrorMessage ?? "Playback failed.");
                 }
+
+                /* Drain any unread chunks if the player returned early so producerTask cannot deadlock on the bounded channel */
+                if (!producerTask.IsCompleted)
+                {
+                    await foreach (var chunk in channel.Reader.ReadAllAsync(sessionToken))
+                    {
+                        totalPcmBytes += chunk.Length;
+                        pcmAccumulator?.Write(chunk.Span);
+                    }
+                }
             }
             else
             {
@@ -316,17 +337,20 @@ public class SpeechPipeline : ISpeechPipeline
         }
         catch (OperationCanceledException)
         {
-            _audioPlayer.Stop();
+            StopPlayerIfSessionActive(sessionCts);
             return Result<SpeechResult>.Failure(CancelledMessage);
         }
         catch (Exception ex)
         {
-            _audioPlayer.Stop();
+            StopPlayerIfSessionActive(sessionCts);
             AppLogger.Error("SpeechPipeline", "Speech synthesis failed", ex);
             return Result<SpeechResult>.Failure($"Speech error: {ex.Message}", ex);
         }
         finally
         {
+            if (voiceOverridden)
+                engine.ActiveVoice = previousVoice!;
+
             bool changed = false;
             lock (_sessionLock)
             {
@@ -385,12 +409,12 @@ public class SpeechPipeline : ISpeechPipeline
         }
         catch (OperationCanceledException)
         {
-            _audioPlayer.Stop();
+            StopPlayerIfSessionActive(sessionCts);
             return Result<(TimeSpan, int)>.Failure(CancelledMessage);
         }
         catch (Exception ex)
         {
-            _audioPlayer.Stop();
+            StopPlayerIfSessionActive(sessionCts);
             AppLogger.Error("SpeechPipeline", $"Failed to play audio file '{wavPath}'", ex);
             return Result<(TimeSpan, int)>.Failure($"Failed to play audio file: {ex.Message}", ex);
         }
@@ -424,9 +448,11 @@ public class SpeechPipeline : ISpeechPipeline
 
         byte[] wavBytes = await File.ReadAllBytesAsync(wavPath, sessionToken);
         AudioFormat format = FormatReader.GetFormatFromWavHeader(wavBytes);
-        ReadOnlyMemory<byte> pcm = wavBytes.Length > WavWriter.HeaderSize
-            ? wavBytes.AsMemory(WavWriter.HeaderSize)
-            : wavBytes;
+        ReadOnlyMemory<byte> pcm = FormatReader.TryGetDataChunk(wavBytes, out int dataOffset, out int dataLength)
+            ? wavBytes.AsMemory(dataOffset, dataLength)
+            : (wavBytes.Length > WavWriter.HeaderSize
+                ? wavBytes.AsMemory(WavWriter.HeaderSize)
+                : wavBytes);
 
         string? primaryId = config.EnablePrimaryPlayback ? config.PrimaryAudioDeviceId : null;
         string? monitorId = config.EnableMonitorPlayback ? config.MonitorAudioDeviceId : null;
@@ -441,6 +467,19 @@ public class SpeechPipeline : ISpeechPipeline
             return Result<(TimeSpan, int)>.Failure(playResult.ErrorMessage ?? "Playback failed.", playResult.Exception);
 
         return Result<(TimeSpan, int)>.Success((format.GetDuration(pcm.Length), pcm.Length));
+    }
+
+    /* Stops the underlying audio player only if the given session is still the active session */
+    private void StopPlayerIfSessionActive(CancellationTokenSource sessionCts)
+    {
+        bool isActive;
+        lock (_sessionLock)
+        {
+            isActive = ReferenceEquals(_activeCts, sessionCts);
+        }
+
+        if (isActive)
+            _audioPlayer.Stop();
     }
 
     /* Pauses the current audio playback process when speech is active */

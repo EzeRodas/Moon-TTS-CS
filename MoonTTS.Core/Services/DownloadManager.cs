@@ -18,6 +18,7 @@ namespace MoonTTS.Core.Services;
             IProgress<double>? progress,
             CancellationToken cancellationToken) : Task<Result>
         - DeleteModel(ModelId modelId) : Result
+        - TryResolveSafeFilePath(string baseDir, string relativeFileName, out string resolvedPath) : bool
 */
 
 public class DownloadManager
@@ -53,19 +54,18 @@ public class DownloadManager
     /* Re-scans the engines directory to pick up newly added or removed engine folders */
     public void RefreshEngines() => _modelRegistry.Refresh();
 
-    /* Checks if the file exists */
+    /* Checks if all required model files exist safely within the engine directory */
     public bool IsModelDownloaded(ModelId modelId)
     {
         var metadata = _modelRegistry.GetModelMetadata(modelId);
-        if (metadata == null)
+        if (metadata == null || metadata.DownloadFiles.Count == 0)
             return false;
 
         string modelsDir = _settingsManager.GetModelDirectory(modelId);
 
         foreach (string expectedFileName in metadata.DownloadFiles.Keys)
         {
-            string expectedPath = Path.Combine(modelsDir, expectedFileName);
-            if (!File.Exists(expectedPath))
+            if (!TryResolveSafeFilePath(modelsDir, expectedFileName, out string expectedPath) || !File.Exists(expectedPath))
             {
                 return false;
             }
@@ -122,8 +122,7 @@ public class DownloadManager
         {
             foreach (string fileName in metadata.DownloadFiles.Keys)
             {
-                string filePath = Path.Combine(modelsDir, fileName);
-                if (!File.Exists(filePath))
+                if (!TryResolveSafeFilePath(modelsDir, fileName, out string filePath) || !File.Exists(filePath))
                     continue;
 
                 /* Filters to see if the other models share that key within their registry */
@@ -148,5 +147,31 @@ public class DownloadManager
         {
             return Result.Failure($"Failed to delete model files: {ex.Message}", ex);
         }
+    }
+
+    /* Resolves a relative model filename within baseDir and rejects traversal, backslashes, or rooted paths */
+    private static bool TryResolveSafeFilePath(string baseDir, string relativeFileName, out string resolvedPath)
+    {
+        resolvedPath = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(baseDir) || string.IsNullOrWhiteSpace(relativeFileName))
+            return false;
+
+        if (relativeFileName.Contains('\\') || Path.IsPathRooted(relativeFileName))
+            return false;
+
+        string fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        string candidate = Path.GetFullPath(Path.Combine(baseDir, relativeFileName));
+
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        if (!candidate.StartsWith(fullBase, comparison))
+            return false;
+
+        resolvedPath = candidate;
+        return true;
     }
 }

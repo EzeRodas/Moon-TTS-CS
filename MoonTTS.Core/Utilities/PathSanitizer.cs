@@ -38,7 +38,7 @@ public class PathSanitizer
         string sanitized = Regex.Replace(sb.ToString(), @"_+", "_"); 
 
         /* Trims these characters at the end */
-        sanitized = sb.ToString().Trim(' ', '.', '_');
+        sanitized = sanitized.Trim(' ', '.', '_');
 
         /* If nothing valid remains falls back to default */
         if (string.IsNullOrWhiteSpace(sanitized))

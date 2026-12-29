@@ -229,9 +229,9 @@ public sealed class MbrolaWorker : EngineWorkerBase
     }
 
     /* Resamples 16-bit mono PCM using 4-tap Catmull-Rom cubic interpolation for reduced aliasing artifacts */
-    private static byte[] ResamplePcm16Cubic(ReadOnlySpan<short> input, int sourceRate, int targetRate)
+    internal static byte[] ResamplePcm16Cubic(ReadOnlySpan<short> input, int sourceRate, int targetRate)
     {
-        if (input.IsEmpty)
+        if (input.IsEmpty || sourceRate <= 0 || targetRate <= 0)
             return Array.Empty<byte>();
 
         int outputSamples = (int)((long)input.Length * targetRate / sourceRate);

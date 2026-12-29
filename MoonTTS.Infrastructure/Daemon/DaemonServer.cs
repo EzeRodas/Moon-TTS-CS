@@ -13,11 +13,13 @@ namespace MoonTTS.Infrastructure.Daemon;
         - DaemonServer(
             ITtsEngineProvider engineProvider, 
             DictionaryManager dictionaryManager, 
-            SettingsManager settingsManager)
+            SettingsManager settingsManager,
+            IPathProvider? pathProvider)
         - RunAsync(CancellationToken cancellationToken) : Task
         - HandleClientAsync(NamedPipeServerStream stream, CancellationToken cancellationToken) : Task
         - CancelActiveSynthesis() : void
         - HandleSynthesizeAsync(Stream stream, DaemonRequest request, CancellationToken cancellationToken) : Task 
+        - ReloadConfigIfChanged() : void
 */
 
 public class DaemonServer
@@ -27,6 +29,7 @@ public class DaemonServer
     private readonly ITtsEngineProvider _engineProvider;
     private readonly DictionaryManager _dictionaryManager;
     private readonly SettingsManager _settingsManager;
+    private readonly IPathProvider _pathProvider;
 
     private readonly Lock _synthLock = new();
     private readonly SemaphoreSlim _engineLock = new(1, 1);
@@ -37,15 +40,17 @@ public class DaemonServer
     private DateTime _lastDictWriteUtc = DateTime.MinValue;
     private volatile bool _stopRequested;
 
-    /* Initializes the background daemon server with engine provider, dictionary, and settings */
+    /* Initializes the background daemon server with engine provider, dictionary, settings, and path provider */
     public DaemonServer(
         ITtsEngineProvider engineProvider,
         DictionaryManager dictionaryManager,
-        SettingsManager settingsManager)
+        SettingsManager settingsManager,
+        IPathProvider? pathProvider = null)
     {
         _engineProvider = engineProvider;
         _dictionaryManager = dictionaryManager;
         _settingsManager = settingsManager;
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
     }
 
     /* Runs the daemon named pipe accept loop and idle watchdog until killed or timed out */
@@ -314,7 +319,11 @@ public class DaemonServer
     /* Reloads repository config only when settings.json or dictionary.json changed on disk */
     private void ReloadConfigIfChanged()
     {
-        string configDir = PathResolver.GetConfigDirectory();
+        var configDirResult = _pathProvider.GetConfigDirectory();
+        if (configDirResult.IsFailure)
+            return;
+
+        string configDir = configDirResult.Value;
         string settingsPath = Path.Combine(configDir, "settings.json");
         string dictPath = Path.Combine(configDir, "dictionary.json");
 

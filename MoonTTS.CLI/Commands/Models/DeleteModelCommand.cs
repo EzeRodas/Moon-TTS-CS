@@ -56,7 +56,12 @@ public static class DeleteModelCommand
                     return 0;
                 }
 
-                await engineProvider.SwitchModelAsync(ModelId.Unselected, cancellationToken);
+                var switchResult = await engineProvider.SwitchModelAsync(ModelId.Unselected, cancellationToken);
+                if (switchResult.IsFailure)
+                {
+                    Terminal.Error($"Failed to unload active model: {switchResult.ErrorMessage}");
+                    return 1;
+                }
             }
             else if (!skipConfirm && !Terminal.Confirm($"Are you sure you want to delete model '{modelId}'?"))
             {

@@ -95,10 +95,14 @@ public class LinuxAudioStreamer : ILinuxAudioBackend
         string paplayFormat = ResolvePaplayFormat(format.BitDepth);
         string pwFormat = ResolvePwPlayFormat(format.BitDepth);
 
+        string? escapedSink = string.IsNullOrEmpty(targetSink)
+            ? null
+            : targetSink.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
         /* Tries launching paplay with raw pcm parameters */
-        string paplayArgs = string.IsNullOrEmpty(targetSink)
+        string paplayArgs = string.IsNullOrEmpty(escapedSink)
             ? $"--raw --rate={sampleRate} --channels={channels} --latency-msec=50 --format={paplayFormat} /dev/stdin"
-            : $"--raw --rate={sampleRate} --channels={channels} --latency-msec=50 --format={paplayFormat} -d \"{targetSink}\" /dev/stdin";
+            : $"--raw --rate={sampleRate} --channels={channels} --latency-msec=50 --format={paplayFormat} -d \"{escapedSink}\" /dev/stdin";
 
         var paplayResult = runner.StartStreamingSession("paplay", paplayArgs);
         if (paplayResult.IsSuccess && paplayResult.Value != null)
@@ -107,9 +111,9 @@ public class LinuxAudioStreamer : ILinuxAudioBackend
         }
         
         /* Fallback to pw-play if paplay doesn't work */
-        string pwArgs = string.IsNullOrEmpty(targetSink)
+        string pwArgs = string.IsNullOrEmpty(escapedSink)
             ? $"--raw --rate {sampleRate} --channels {channels} --format {pwFormat} -"
-            : $"--raw --rate {sampleRate} --channels {channels} --format {pwFormat} --target \"{targetSink}\" -";
+            : $"--raw --rate {sampleRate} --channels {channels} --format {pwFormat} --target \"{escapedSink}\" -";
 
         var pwResult = runner.StartStreamingSession("pw-play", pwArgs);
         if (pwResult.IsSuccess && pwResult.Value != null)

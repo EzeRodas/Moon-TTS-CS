@@ -213,6 +213,7 @@ public partial class App : Application
         IClassicDesktopStyleApplicationLifetime desktop)
     {
         services.AddSingleton(desktop);
+        services.AddSingleton<IPathProvider, PlatformPathProvider>();
         services.AddSingleton<IConfigurationRepository, JsonConfigurationRepository>();
         services.AddSingleton<SettingsManager>();
         services.AddSingleton<DictionaryManager>();
@@ -228,7 +229,7 @@ public partial class App : Application
         });
         services.AddSingleton<GlobalShortcutManager>();
         services.AddSingleton<IWindowOverlayHelper>(_ => WindowOverlayManager.Create());
-        services.AddSingleton<IModelRegistry>(_ => new EngineCatalog());
+        services.AddSingleton<IModelRegistry, EngineCatalog>();
         services.AddSingleton<EngineVoiceStore>();
         services.AddSingleton<IModelDownloader, HttpModelDownloader>();
         services.AddSingleton<DownloadManager>();

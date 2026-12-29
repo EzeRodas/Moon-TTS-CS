@@ -6,6 +6,7 @@ using MoonTTS.CLI.commands.Output;
 using MoonTTS.CLI.commands.Output.Main;
 using MoonTTS.CLI.commands.Output.Monitor;
 using MoonTTS.Core.Services;
+using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Infrastructure.Audio;
 using MoonTTS.Infrastructure.Daemon;
@@ -41,9 +42,10 @@ class Program
     private static void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<IAudioPlayer>(_ => AudioPlayerManager.Create());
+        services.AddSingleton<IPathProvider, PlatformPathProvider>();
         services.AddSingleton<IConfigurationRepository, JsonConfigurationRepository>();
         services.AddSingleton<SettingsManager>();
-        services.AddSingleton<IModelRegistry>(_ => new EngineCatalog());
+        services.AddSingleton<IModelRegistry, EngineCatalog>();
         services.AddSingleton<EngineVoiceStore>();
         services.AddSingleton<IModelDownloader, HttpModelDownloader>();
         services.AddSingleton<DownloadManager>();

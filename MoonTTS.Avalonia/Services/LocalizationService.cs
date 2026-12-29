@@ -8,6 +8,7 @@ using Avalonia.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Entities;
+using MoonTTS.Domain.Interfaces;
 using MoonTTS.Infrastructure.Persistence;
 
 namespace MoonTTS.Avalonia.Services;
@@ -19,9 +20,11 @@ namespace MoonTTS.Avalonia.Services;
             - CurrentLanguage
             - LanguageChanged
             - LocalizationService()
+            - LocalizationService(IPathProvider pathProvider)
             - GetAvailableLanguages()
             - SetLanguage()
             - LoadStringsForCode()
+            - IsSafeLanguageCode()
             - TryDeserializeFile()
             - TryDeserializeAsset()
             - ResolveDisplayName()
@@ -35,6 +38,8 @@ public sealed partial class LocalizationService : ObservableObject
         new("en", "English"),
         new("es", "Español")
     ];
+
+    private readonly IPathProvider _pathProvider;
 
     /* Singleton localization service instance shared across views and ViewModels */
     public static LocalizationService Instance { get; } = new();
@@ -52,7 +57,14 @@ public sealed partial class LocalizationService : ObservableObject
 
     /* Initializes the singleton localization service with English fallback defaults */
     private LocalizationService()
+        : this(PlatformPathProvider.Default)
     {
+    }
+
+    /* Initializes a localization service instance with an injectable path provider for isolated testing */
+    internal LocalizationService(IPathProvider pathProvider)
+    {
+        _pathProvider = pathProvider ?? throw new ArgumentNullException(nameof(pathProvider));
     }
 
     /* Returns built-in languages plus any custom locale packs discovered in <ConfigDir>/locales/ */
@@ -61,7 +73,11 @@ public sealed partial class LocalizationService : ObservableObject
         var options = new List<LanguageOption>(BuiltInLanguages);
         var seenCodes = new HashSet<string>(BuiltInLanguages.Select(l => l.Code), StringComparer.OrdinalIgnoreCase);
 
-        string localesDir = Path.Combine(PathResolver.GetConfigDirectory(), "locales");
+        var localesDirResult = _pathProvider.GetLocalesDirectory();
+        if (localesDirResult.IsFailure)
+            return options;
+
+        string localesDir = localesDirResult.Value;
         if (!Directory.Exists(localesDir))
             return options;
 
@@ -71,7 +87,7 @@ public sealed partial class LocalizationService : ObservableObject
             foreach (string file in Directory.EnumerateFiles(localesDir, "*.json", SearchOption.TopDirectoryOnly))
             {
                 string code = Path.GetFileNameWithoutExtension(file).Trim().ToLowerInvariant();
-                if (string.IsNullOrWhiteSpace(code) || !seenCodes.Add(code))
+                if (!IsSafeLanguageCode(code) || !seenCodes.Add(code))
                     continue;
 
                 customOptions.Add(new LanguageOption(code, ResolveDisplayName(code)));
@@ -99,6 +115,9 @@ public sealed partial class LocalizationService : ObservableObject
             ? "en"
             : languageCode.Trim().ToLowerInvariant();
 
+        if (!IsSafeLanguageCode(code))
+            code = "en";
+
         UiStrings loaded = LoadStringsForCode(code);
         CurrentLanguage = code;
         Strings = loaded;
@@ -106,25 +125,29 @@ public sealed partial class LocalizationService : ObservableObject
     }
 
     /* Resolves localized strings from user overrides first, then bundled Avalonia assets */
-    private static UiStrings LoadStringsForCode(string code)
+    private UiStrings LoadStringsForCode(string code)
     {
         if (!IsSafeLanguageCode(code))
             return TryDeserializeAsset("en") ?? new UiStrings();
 
-        string localesDir = Path.GetFullPath(Path.Combine(PathResolver.GetConfigDirectory(), "locales"));
-        string normalizedRoot = localesDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-        string customPath = Path.GetFullPath(Path.Combine(localesDir, $"{code}.json"));
-
-        StringComparison cmp = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-
-        if (customPath.StartsWith(normalizedRoot, cmp) && File.Exists(customPath))
+        var localesDirResult = _pathProvider.GetLocalesDirectory();
+        if (localesDirResult.IsSuccess)
         {
-            UiStrings? customStrings = TryDeserializeFile(customPath);
-            if (customStrings != null)
-                return customStrings;
+            string localesDir = Path.GetFullPath(localesDirResult.Value);
+            string normalizedRoot = localesDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            string customPath = Path.GetFullPath(Path.Combine(localesDir, $"{code}.json"));
+
+            StringComparison cmp = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            if (customPath.StartsWith(normalizedRoot, cmp) && File.Exists(customPath))
+            {
+                UiStrings? customStrings = TryDeserializeFile(customPath);
+                if (customStrings != null)
+                    return customStrings;
+            }
         }
 
         UiStrings? bundledStrings = TryDeserializeAsset(code);
@@ -179,7 +202,7 @@ public sealed partial class LocalizationService : ObservableObject
             using Stream stream = AssetLoader.Open(uri);
             return JsonSerializer.Deserialize(stream, AppJsonContext.Default.UiStrings);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }

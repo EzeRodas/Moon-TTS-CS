@@ -6,8 +6,12 @@ namespace MoonTTS.CLI.commands.Output;
 
 internal static class DeviceFinder
 {
+    /* Finds an audio device matching the query by ID, exact name, or name substring */
     public static AudioDeviceInfo? FindDevice(List<AudioDeviceInfo> devices, string query)
     {
+        if (string.IsNullOrWhiteSpace(query))
+            return null;
+
         var byId = devices.FirstOrDefault(
             d => 
                 string.Equals(

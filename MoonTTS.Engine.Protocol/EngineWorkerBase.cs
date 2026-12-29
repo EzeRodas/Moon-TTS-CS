@@ -130,9 +130,19 @@ public abstract class EngineWorkerBase : IDisposable
     /* Decodes a LoadModel frame and delegates to the derived worker */
     private async Task HandleLoadModelFrameAsync(EngineFrame frame)
     {
+        LoadModelRequest request;
         try
         {
-            var request = EngineIpcProtocol.ReadJson(frame, EngineProtocolJsonContext.Default.LoadModelRequest);
+            request = EngineIpcProtocol.ReadJson(frame, EngineProtocolJsonContext.Default.LoadModelRequest);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            await SendErrorAsync("invalid_request", ex.Message).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
             await LoadModelAsync(request).ConfigureAwait(false);
             await SendAsync(EngineOpcode.ModelLoaded, ReadOnlyMemory<byte>.Empty).ConfigureAwait(false);
         }

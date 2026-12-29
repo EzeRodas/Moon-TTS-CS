@@ -98,7 +98,7 @@ public class HttpModelDownloader : IModelDownloader
 
             try
             {
-                foreach (var (expectedFileName, finalFilePath, remoteUrl, _) in filesToDownload)
+                foreach (var (expectedFileName, finalFilePath, remoteUrl, remoteLength) in filesToDownload)
                 {
                     string tempFilePath = finalFilePath + ".part";
                     string? expectedHash = model.FileChecksums != null
@@ -112,6 +112,7 @@ public class HttpModelDownloader : IModelDownloader
                         tempFilePath,
                         finalFilePath,
                         expectedHash,
+                        remoteLength,
                         buffer,
                         totalExpectedBytes,
                         minReportTicks,
@@ -150,13 +151,14 @@ public class HttpModelDownloader : IModelDownloader
         }
     }
 
-    /* Downloads a single file with HTTP Range resume and exponential backoff retry on transient network/server errors */
+    /* Downloads a single file with HTTP Range resume, truncation detection, and backoff retry on transient errors */
     private async Task<Result> DownloadFileWithRetryAsync(
         string expectedFileName,
         string remoteUrl,
         string tempFilePath,
         string finalFilePath,
         string? expectedSha256,
+        long? expectedRemoteLength,
         byte[] buffer,
         long totalExpectedBytes,
         long minReportTicks,
@@ -167,6 +169,8 @@ public class HttpModelDownloader : IModelDownloader
         Action<long> setLastReportTs,
         CancellationToken cancellationToken)
     {
+        bool rangeResetPerformed = false;
+
         for (int attempt = 1; attempt <= MaxRetryAttempts; attempt++)
         {
             try
@@ -182,10 +186,14 @@ public class HttpModelDownloader : IModelDownloader
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken);
 
-                /* If the server rejects our Range offset (e.g. file grew/changed), restart cleanly from byte 0 */
-                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existingPartLength > 0)
+                /* If the server rejects our Range offset (e.g. file grew/changed), restart cleanly from byte 0 once without burning an attempt */
+                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
+                    && existingPartLength > 0
+                    && !rangeResetPerformed)
                 {
                     CleanUpTempFile(tempFilePath);
+                    rangeResetPerformed = true;
+                    attempt--;
                     continue;
                 }
 
@@ -209,6 +217,7 @@ public class HttpModelDownloader : IModelDownloader
                     addDownloaded(existingPartLength);
 
                 FileMode fileMode = isResuming ? FileMode.Append : FileMode.Create;
+                long bytesReadThisResponse = 0;
 
                 using (var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken))
                 using (var fileStream = new FileStream(
@@ -225,6 +234,7 @@ public class HttpModelDownloader : IModelDownloader
                                cancellationToken)) != 0)
                     {
                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
+                        bytesReadThisResponse += bytesRead;
                         addDownloaded(bytesRead);
 
                         if (progress != null && totalExpectedBytes > 0)
@@ -240,6 +250,22 @@ public class HttpModelDownloader : IModelDownloader
                     }
 
                     await fileStream.FlushAsync(cancellationToken);
+                }
+
+                long? responseContentLength = response.Content.Headers.ContentLength;
+                if (responseContentLength.HasValue && bytesReadThisResponse < responseContentLength.Value)
+                {
+                    CleanUpTempFile(tempFilePath);
+                    return Result.Failure(
+                        $"Incomplete download for '{expectedFileName}': received {bytesReadThisResponse} of {responseContentLength.Value} bytes.");
+                }
+
+                long totalFileBytes = (isResuming ? existingPartLength : 0) + bytesReadThisResponse;
+                if (expectedRemoteLength.HasValue && totalFileBytes < expectedRemoteLength.Value)
+                {
+                    CleanUpTempFile(tempFilePath);
+                    return Result.Failure(
+                        $"Incomplete download for '{expectedFileName}': received {totalFileBytes} of {expectedRemoteLength.Value} bytes.");
                 }
 
                 if (!string.IsNullOrWhiteSpace(expectedSha256)
@@ -323,10 +349,10 @@ public class HttpModelDownloader : IModelDownloader
         return string.Equals(actualHex, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
-    /* Resolves a manifest filename inside destinationFolder while rejecting directory traversal attempts */
+    /* Resolves a manifest filename inside destinationFolder while rejecting directory traversal and rooted paths */
     private static string? TryResolveSafeDestinationPath(string destinationFolder, string fileName)
     {
-        if (string.IsNullOrWhiteSpace(fileName))
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains('\\') || Path.IsPathRooted(fileName))
             return null;
 
         string normalizedRoot = Path.GetFullPath(destinationFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

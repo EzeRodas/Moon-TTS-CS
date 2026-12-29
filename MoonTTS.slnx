@@ -5,4 +5,5 @@
   <Project Path="MoonTTS.Domain/MoonTTS.Domain.csproj" />
   <Project Path="MoonTTS.Engine.Protocol/MoonTTS.Engine.Protocol.csproj" />
   <Project Path="MoonTTS.Infrastructure/MoonTTS.Infrastructure.csproj" />
+  <Project Path="MoonTTS.Tests/MoonTTS.Tests.csproj" />
 </Solution>

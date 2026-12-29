@@ -375,6 +375,10 @@ public partial class HotkeysSettingsViewModel : ViewModelBase
         var res = _profileManager.DeleteProfile(SelectedProfile.Name);
         if (res.IsSuccess)
         {
+            IsAddingProfile = false;
+            IsRenamingProfile = false;
+            NewProfileName = string.Empty;
+
             _isLoading = true;
             try
             {

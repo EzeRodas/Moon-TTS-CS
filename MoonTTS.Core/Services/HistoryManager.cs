@@ -8,14 +8,14 @@ using MoonTTS.Domain.ValueObjects;
 namespace MoonTTS.Core.Services;
 
 /* File Structure:
-        - HistoryManager(IConfigurationRepository repo)
+        - HistoryManager(IConfigurationRepository repo, IPathProvider? pathProvider)
         - GetHistory() : IReadOnlyList<HistoryEntry>
         - FindMatchingEntry(string rawText, string processedText, ModelId model, string voice, float speed) : HistoryEntry?
         - GetEntryWavPath(Guid id) : Result<string>
         - AddEntry(string text, ReadOnlyMemory<byte> wavData, ModelId model, string voice, string processedText, float speed) : Task<Result>
         - DeleteEntry(Guid id) : Result
         - ClearHistory() : Result
-        - ResolveEntryWavPath(HistoryEntry entry) : string
+        - ResolveEntryWavPath(HistoryEntry entry, string historyDirectory) : string
 */
 
 /* Manages recorded speech history metadata and master WAV files on disk.
@@ -23,17 +23,15 @@ namespace MoonTTS.Core.Services;
 public class HistoryManager
 {
     private readonly IConfigurationRepository _repo;
-    private readonly string _historyDirectory;
+    private readonly IPathProvider _pathProvider;
 
     public event Action? OnHistoryChanged;
 
-    /* Initializes history manager, sets up storage directory, and subscribes to repository updates */
-    public HistoryManager(IConfigurationRepository repo)
+    /* Initializes history manager with repository updates and dynamic path resolution */
+    public HistoryManager(IConfigurationRepository repo, IPathProvider? pathProvider = null)
     {
         _repo = repo;
-        _historyDirectory = Path.Combine(PathResolver.GetConfigDirectory(), "audio", "history");
-
-        Directory.CreateDirectory(_historyDirectory);
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
         _repo.HistoryChanged += () => OnHistoryChanged?.Invoke();
     }
 
@@ -51,6 +49,11 @@ public class HistoryManager
         if (model.IsUnselected || string.IsNullOrEmpty(voice))
             return null;
 
+        var dirResult = _pathProvider.GetHistoryDirectory();
+        if (dirResult.IsFailure)
+            return null;
+
+        string historyDir = dirResult.Value;
         float targetSpeed = speed > 0 ? speed : 1.0f;
 
         return _repo.HistoryEntries.FirstOrDefault(h =>
@@ -65,7 +68,7 @@ public class HistoryManager
             string entryProcessed = string.IsNullOrEmpty(h.ProcessedText) ? h.Text : h.ProcessedText;
             return string.Equals(h.Text, rawText, StringComparison.Ordinal)
                    && string.Equals(entryProcessed, processedText, StringComparison.Ordinal)
-                   && File.Exists(ResolveEntryWavPath(h));
+                   && File.Exists(ResolveEntryWavPath(h, historyDir));
         });
     }
 
@@ -76,7 +79,11 @@ public class HistoryManager
         if (entry == null)
             return Result<string>.Failure("History entry was not found.");
 
-        string wavPath = ResolveEntryWavPath(entry);
+        var dirResult = _pathProvider.GetHistoryDirectory();
+        if (dirResult.IsFailure)
+            return Result<string>.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
+
+        string wavPath = ResolveEntryWavPath(entry, dirResult.Value);
         if (!File.Exists(wavPath))
             return Result<string>.Failure("Audio file not found or missing from disk.");
 
@@ -92,13 +99,19 @@ public class HistoryManager
         string processedText = "",
         float speed = 1.0f)
     {
+        var dirResult = _pathProvider.GetHistoryDirectory();
+        if (dirResult.IsFailure)
+            return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
+
+        string historyDir = dirResult.Value;
         Guid newId = Guid.NewGuid();
         string fileName = $"tts_output_{newId}.wav";
-        string filePath = Path.Combine(_historyDirectory, fileName);
+        string filePath = Path.Combine(historyDir, fileName);
         string tempPath = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
 
         try
         {
+            Directory.CreateDirectory(historyDir);
             await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
             {
                 await fs.WriteAsync(wavData);
@@ -134,7 +147,7 @@ public class HistoryManager
             var toRemove = entries[^1];
             entries.RemoveAt(entries.Count - 1);
 
-            string oldWavPath = ResolveEntryWavPath(toRemove);
+            string oldWavPath = ResolveEntryWavPath(toRemove, historyDir);
             if (File.Exists(oldWavPath))
             {
                 try { File.Delete(oldWavPath); } catch { /* Ignores file locks */ }
@@ -156,7 +169,12 @@ public class HistoryManager
 
         entriesList.Remove(historyEntry);
 
-        string path = ResolveEntryWavPath(historyEntry);
+        var dirResult = _pathProvider.GetHistoryDirectory();
+        if (dirResult.IsFailure)
+            return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
+
+        string historyDir = dirResult.Value;
+        string path = ResolveEntryWavPath(historyEntry, historyDir);
         if (File.Exists(path))
         {
             try { File.Delete(path); } catch { /* Ignore file lock */ }
@@ -169,12 +187,17 @@ public class HistoryManager
     /* Clears all speech history entries and deletes their audio files from disk */
     public Result ClearHistory()
     {
+        var dirResult = _pathProvider.GetHistoryDirectory();
+        if (dirResult.IsFailure)
+            return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
+
+        string historyDir = dirResult.Value;
         List<HistoryEntry> entriesList = _repo.HistoryEntries.ToList();
         try
         {
             foreach (var historyEntry in entriesList)
             {
-                string path = ResolveEntryWavPath(historyEntry);
+                string path = ResolveEntryWavPath(historyEntry, historyDir);
                 if (File.Exists(path))
                 {
                     try { File.Delete(path); } catch { /* Ignore file lock */ }
@@ -192,7 +215,7 @@ public class HistoryManager
     }
 
     /* Resolves the path of the WAV file stored on the history entry, stripping any directory traversal segments */
-    private string ResolveEntryWavPath(HistoryEntry entry)
+    private static string ResolveEntryWavPath(HistoryEntry entry, string historyDirectory)
     {
         string rawName = string.IsNullOrWhiteSpace(entry.WavFileName)
             ? $"tts_output_{entry.Id}.wav"
@@ -201,6 +224,6 @@ public class HistoryManager
         if (string.IsNullOrWhiteSpace(safeFileName))
             safeFileName = $"tts_output_{entry.Id}.wav";
 
-        return Path.Combine(_historyDirectory, safeFileName);
+        return Path.Combine(historyDirectory, safeFileName);
     }
 }

@@ -6,13 +6,14 @@ using MoonTTS.Domain.Interfaces;
 namespace MoonTTS.Core.Services;
 
 /* File Structure:
+        - ProfileManager(IConfigurationRepository repo, IPathProvider? pathProvider)
         - GetProfiles() : IReadOnlyList<HotkeyProfile>
         - GetActiveProfile() : HotkeyProfile
         - CreateProfile(string name) : Result
         - RenameProfile(string oldName, string newName) : Result
         - SetActiveProfile(string name) : Result
         - DeleteProfile(string name) : Result
-        - DeleteProfileFolder(string folderName) : void
+        - DeleteProfileFolder(string profilesDir, string folderName) : void
 */
 
 public class ProfileManager
@@ -20,24 +21,20 @@ public class ProfileManager
     public const string DefaultProfileName = "Default";
 
     private readonly IConfigurationRepository _repo;
-    
-    private readonly string _hotkeysDir;
+    private readonly IPathProvider _pathProvider;
 
     public event Action<HotkeyProfile>? ActiveProfileChanged;
     public event Action? ProfilesListChanged;
     public event Action<HotkeyProfile>? ProfileDeleted;
 
-    /* Initializes the profile manager and loads saved profiles from disk */
-    public ProfileManager(IConfigurationRepository repo)
+    /* Initializes the profile manager with repository updates and dynamic path resolution */
+    public ProfileManager(IConfigurationRepository repo, IPathProvider? pathProvider = null)
     {
         _repo = repo;
-        _hotkeysDir = Path.Combine(PathResolver.GetConfigDirectory(), "audio", "profiles");
-        Directory.CreateDirectory(_hotkeysDir);
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
 
         /* Passes the repository thread so the UI can update */
         _repo.ProfilesChanged += () => ProfilesListChanged?.Invoke();
-        
-        
     }
 
     /* Returns the profile data */
@@ -49,6 +46,22 @@ public class ProfileManager
     /* Retrieves the currently active hotkey profile, creating a default one if necessary */
     public HotkeyProfile GetActiveProfile()
     {
+        if (Store.Profiles.Count == 0)
+        {
+            var defaultProfile = new HotkeyProfile
+            {
+                Name = DefaultProfileName,
+                FolderName = DefaultProfileName
+            };
+            var newStore = new ProfileDataStore
+            {
+                ActiveProfileName = defaultProfile.Name,
+                Profiles = new List<HotkeyProfile> { defaultProfile }
+            };
+            _repo.SaveProfileData(newStore);
+            return defaultProfile;
+        }
+
         var profile = Store.Profiles.FirstOrDefault(p =>
             string.Equals(p.Name, Store.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
 
@@ -67,6 +80,12 @@ public class ProfileManager
         if (string.IsNullOrWhiteSpace(name))
             return Result.Failure("Profile name cannot be empty.");
 
+        var profilesDirResult = _pathProvider.GetProfilesDirectory();
+        if (profilesDirResult.IsFailure)
+            return Result.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
+
+        string profilesDir = profilesDirResult.Value;
+
         /* Trims spaces and checks if that profile already exists */
         string trimmedName = name.Trim();
         if (Store.Profiles.Any(p => string.Equals(p.Name, trimmedName, StringComparison.OrdinalIgnoreCase)))
@@ -79,7 +98,7 @@ public class ProfileManager
         /* Prevents collisions when creating default folder names if the user sets an invalid name */
         while (Store.Profiles.Any(p => 
                    string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
-               Directory.Exists(Path.Combine(_hotkeysDir, uniqueFolder)))
+               Directory.Exists(Path.Combine(profilesDir, uniqueFolder)))
         {
             uniqueFolder = $"{baseFolder}({counter++})";
         }
@@ -97,7 +116,14 @@ public class ProfileManager
         };
         newStore.Profiles.Add(newProfile);
         
-        Directory.CreateDirectory(Path.Combine(_hotkeysDir, uniqueFolder));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(profilesDir, uniqueFolder));
+        }
+        catch (Exception ex)
+        {
+            return Result.Failure($"Failed to create profile folder: {ex.Message}", ex);
+        }
         
         _repo.SaveProfileData(newStore);
         return Result.Success();
@@ -132,6 +158,12 @@ public class ProfileManager
         if (string.IsNullOrWhiteSpace(newName))
             return Result.Failure("New profile name cannot be empty.");
 
+        var profilesDirResult = _pathProvider.GetProfilesDirectory();
+        if (profilesDirResult.IsFailure)
+            return Result.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
+
+        string profilesDir = profilesDirResult.Value;
+
         string trimmedOld = oldName.Trim();
         string trimmedNew = newName.Trim();
 
@@ -159,13 +191,13 @@ public class ProfileManager
                    !ReferenceEquals(p, target) &&
                    string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
                (!string.Equals(target.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase) &&
-                Directory.Exists(Path.Combine(_hotkeysDir, uniqueFolder))))
+                Directory.Exists(Path.Combine(profilesDir, uniqueFolder))))
         {
             uniqueFolder = $"{baseFolder}({counter++})";
         }
 
-        string oldFolderPath = Path.Combine(_hotkeysDir, target.FolderName);
-        string newFolderPath = Path.Combine(_hotkeysDir, uniqueFolder);
+        string oldFolderPath = Path.Combine(profilesDir, target.FolderName);
+        string newFolderPath = Path.Combine(profilesDir, uniqueFolder);
 
         if (!string.Equals(oldFolderPath, newFolderPath, StringComparison.Ordinal))
         {
@@ -176,7 +208,7 @@ public class ProfileManager
                     if (string.Equals(oldFolderPath, newFolderPath, StringComparison.OrdinalIgnoreCase))
                     {
                         /* Case-only renames on Windows/macOS require a two-step move via a temp directory */
-                        string tempFolderPath = Path.Combine(_hotkeysDir, $".rename_{Guid.NewGuid():N}");
+                        string tempFolderPath = Path.Combine(profilesDir, $".rename_{Guid.NewGuid():N}");
                         Directory.Move(oldFolderPath, tempFolderPath);
                         Directory.Move(tempFolderPath, newFolderPath);
                     }
@@ -228,6 +260,12 @@ public class ProfileManager
         if (string.IsNullOrWhiteSpace(name))
             return Result.Failure("Profile name cannot be empty.");
 
+        var profilesDirResult = _pathProvider.GetProfilesDirectory();
+        if (profilesDirResult.IsFailure)
+            return Result.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
+
+        string profilesDir = profilesDirResult.Value;
+
         var target = Store.Profiles.FirstOrDefault(p =>
             string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -244,7 +282,7 @@ public class ProfileManager
         if (Store.Profiles.Count <= 1)
         {
             newStore.Profiles.Remove(target);
-            DeleteProfileFolder(target.FolderName);
+            DeleteProfileFolder(profilesDir, target.FolderName);
             ProfileDeleted?.Invoke(target);
             
             newStore.Profiles.Add(new HotkeyProfile { Name = DefaultProfileName, FolderName = DefaultProfileName});
@@ -259,7 +297,7 @@ public class ProfileManager
         bool wasActive = string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase);
         newStore.Profiles.RemoveAll(p => string.Equals(p.Name, target.Name, StringComparison.OrdinalIgnoreCase));
 
-        DeleteProfileFolder(target.FolderName);
+        DeleteProfileFolder(profilesDir, target.FolderName);
 
         if (wasActive)
         {
@@ -281,9 +319,9 @@ public class ProfileManager
     }
     
     /* Deletes a profile's folder and all contained audio and configuration files from disk */
-    private void DeleteProfileFolder(string folderName)
+    private static void DeleteProfileFolder(string profilesDir, string folderName)
     {
-        string folderPath = Path.Combine(_hotkeysDir, folderName);
+        string folderPath = Path.Combine(profilesDir, folderName);
         if (Directory.Exists(folderPath))
         {
             try { Directory.Delete(folderPath, recursive: true); } catch { /* Ignore if locked */ }

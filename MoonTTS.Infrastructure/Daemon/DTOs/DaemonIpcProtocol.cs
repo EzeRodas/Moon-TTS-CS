@@ -24,12 +24,19 @@ public static class DaemonIpcProtocol
     /* Safety boundary, 32mb max to prevent corrupted streams */
     public const int MaxPayloadSize = 32 * 1024 * 1024;
 
+    /* Validates payload bounds and writes a length-prefixed binary IPC frame */
     public static async ValueTask WriteFrameAsync(
         Stream stream,
         DaemonOpcode opcode,
         ReadOnlyMemory<byte> payload,
         CancellationToken cancellationToken = default)
     {
+        if (payload.Length > MaxPayloadSize)
+        {
+            throw new InvalidOperationException(
+                $"Invalid IPC frame payload size: {payload.Length} bytes (max {MaxPayloadSize}).");
+        }
+
         byte[] header = new byte[HeaderSize];
         header[0] = (byte)opcode;
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(1, 4), payload.Length);

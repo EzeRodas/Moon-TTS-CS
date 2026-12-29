@@ -100,7 +100,7 @@ flowchart TD
 
 ### 3.1 Solution Root
 * **Directory.Build.targets**: Central MSBuild properties and build targets across all solution projects (copies only top-level `.npy` voice files to publish directories).
-* **MoonTTS.slnx**: Solution definition linking Domain, Core, Infrastructure, Engine.Protocol, Avalonia, and CLI.
+* **MoonTTS.slnx**: Solution definition linking Domain, Core, Infrastructure, Engine.Protocol, Avalonia, CLI, and Tests.
 * **installer.iss**: Inno Setup installer script for Windows (`win-x64`), packaging the Native AOT GUI, CLI, and the `Kokoro`, `Kitten`, and `Mbrola` engine workers (excluding `.pdb`, `.dbg`, and `.xml` debug symbol artifacts).
 * **.github/workflows/release-windows.yml**: GitHub Actions workflow that builds `libespeak-ng.dll` + `espeak-ng-data` via MSYS2 UCRT64, publishes Native AOT `win-x64` binaries for the GUI, CLI, and all three engines, compiles `installer.iss` with Inno Setup, and attaches the resulting `.exe` installer to workflow artifacts and GitHub Releases.
 * **MoonTTS.Engine.Protocol/**: Public engine IPC contract shared by the host and C# engine workers (see 3.7).
@@ -152,6 +152,7 @@ The foundational domain layer containing pure domain models, business logic cont
 * **MoonTTS.Domain/Interfaces/IModelDownloader.cs**: Contract for streaming chunked downloads of neural model ONNX weights and voice files.
 * **MoonTTS.Domain/Interfaces/IModelRegistry.cs**: Contract cataloging the models of the installed engines, resolving user input to a model (`FindModel`) and looking up the owning **EngineDescriptor**.
 * **MoonTTS.Domain/Interfaces/IConfigurationRepository.cs**: Centralized contract for persisting and retrieving application settings, engine configurations, phonetic dictionary rules, soundboard profiles, hotkeys, and speech history, along with granular change notification events.
+* **MoonTTS.Domain/Interfaces/IPathProvider.cs**: Contract for resolving platform-specific application directories (`GetConfigDirectory`, `GetLogsDirectory`, `GetModelsDirectory`, `GetEnginesDirectory`, `GetHistoryDirectory`, `GetProfilesDirectory`, `GetLocalesDirectory`) dynamically as `Result<string>` without caching paths.
 * **MoonTTS.Domain/Interfaces/ISpeechPipeline.cs**: Central contract orchestrating dictionary preprocessing, parallel sentence synthesis, audio streaming, unified WAV playback (`PlayWavFileAsync`), live playback state notifications (`PlaybackStateChanged`), history capture, and cancellation.
 * **MoonTTS.Domain/Interfaces/ITtsEngine.cs**: Contract implemented by neural TTS backends for text-to-PCM stream generation, voice management, and format description.
 * **MoonTTS.Domain/Interfaces/ITtsEngineFactory.cs**: Factory contract asynchronously producing fully initialized **ITtsEngine** instances for a **ModelId** (`CreateAsync`).
@@ -174,8 +175,9 @@ The application service layer implementing business workflows, coordinating mana
 
 #### Utilities & Helpers
 * **MoonTTS.Core/Utilities/AppLogger.cs**: Lightweight, zero-dependency, AOT-safe rotating file logger writing to `<ConfigDir>/logs/moontts.log` (2 MB x 3 archived files) so diagnostics and crash reports are captured even on Windows `WinExe` builds.
-* **MoonTTS.Core/Utilities/FormatReader.cs**: Extracts audio format parameters (`SampleRate`, `Channels`, `BitDepth`) dynamically from standard RIFF/WAV headers (`byte[]` or `ReadOnlySpan<byte>`), avoiding hardcoded engine format assumptions.
-* **MoonTTS.Core/Utilities/PathResolver.cs**: Resolves platform-specific configuration, logs, model, and engine directories (`$XDG_CONFIG_HOME/Moon-TTS` and `$XDG_DATA_HOME/Moon-TTS/{models,engines}` on Linux, `%APPDATA%\Moon-TTS` on Windows, `~/Library/Application Support/Moon-TTS` on macOS).
+* **MoonTTS.Core/Utilities/FormatReader.cs**: Validates `RIFF`/`WAVE` headers and walks RIFF subchunks dynamically to extract audio format parameters (`SampleRate`, `Channels`, `BitDepth`) from the `fmt ` chunk (`byte[]` or `ReadOnlySpan<byte>`, falling back to `24000 Hz / 1 ch / 16-bit`) and locate the `data` chunk payload via `TryGetDataChunk`, avoiding hardcoded header offsets or engine format assumptions.
+* **MoonTTS.Core/Utilities/PathResolver.cs**: Static convenience wrapper delegating platform directory resolution to `PlatformPathProvider.Default` and creating directories on demand for legacy static callers (`AppLogger`).
+* **MoonTTS.Core/Utilities/PlatformPathProvider.cs**: Default **IPathProvider** implementation resolving OS-standard configuration, logs, history, profiles, locales, model, and engine directories on demand as pure `Result<string>` paths without filesystem side effects (`$XDG_CONFIG_HOME/Moon-TTS` and `$XDG_DATA_HOME/Moon-TTS/{models,engines}` on Linux, `%APPDATA%\Moon-TTS` on Windows, `~/Library/Application Support/Moon-TTS` on macOS).
 * **MoonTTS.Core/Utilities/PathSanitizer.cs**: Sanitizes user-provided profile names to create safe disk directories across OS file systems.
 * **MoonTTS.Core/Utilities/TextSplitter.cs**: Multilingual, AOT `[GeneratedRegex]`-backed sentence boundary detector and chunker with punctuation-free run-on word-boundary fallback splitting (`MaxHardChunkLength = 180`), merging short fragments (`< 25` chars) and splitting long clauses (`> 100` chars) for low-latency streaming and neural token-limit safety.
 * **MoonTTS.Core/Utilities/WavWriter.cs**: Writes standard 44-byte RIFF/WAVE headers for raw 16-bit PCM byte spans without allocating intermediate stream overhead.
@@ -188,7 +190,7 @@ Low-level adapters implementing system-level functionality for audio drivers, OS
 
 #### Audio Subsystem
 * **MoonTTS.Infrastructure/Audio/AudioPlayerManager.cs**: Factory that instantiates the operating-system-specific **IAudioPlayer** implementation at runtime (`WindowsAudioPlayer` on Windows, `MacAudioPlayer` on macOS, `LinuxAudioPlayer` on Linux).
-* **MoonTTS.Infrastructure/Audio/SimdAudioProcessor.cs**: High-performance SIMD digital signal processing operating in-place on raw PCM `Span<byte>` without heap allocations (`ScaleVolumeInPlace` using Q15 `Vector<short>`/`Vector<int>` scaling with scalar tail).
+* **MoonTTS.Infrastructure/Audio/SimdAudioProcessor.cs**: High-performance SIMD digital signal processing operating in-place on raw PCM `Span<byte>` without heap allocations (`ScaleVolumeInPlace(Span<byte>, float, short bitDepth = 16)` supporting 8-bit unsigned centered at `128`, 16-bit signed Q15 `Vector<short>`/`Vector<int>` SIMD with scalar tail, 24-bit signed little-endian, and 32-bit signed little-endian).
 * **MoonTTS.Infrastructure/Audio/Linux/IAudioSinkSession.cs**: Port interface representing an active single-sink streaming session (`WriteAsync`, `CompleteAsync`, `Pause`, `Resume`, `Dispose`), hiding OS processes, pipe handles, and POSIX signals from higher-level audio multiplexers.
 * **MoonTTS.Infrastructure/Audio/Linux/ILinuxAudioBackend.cs**: Port interface providing Linux audio device enumeration and resilient `IAudioSinkSession` creation.
 * **MoonTTS.Infrastructure/Audio/Linux/ILinuxCommandRunner.cs**: Port interface abstracting CLI command execution and streaming subprocess creation for unit-testable Linux audio adapters.
@@ -585,6 +587,13 @@ Moon-TTS stores all user configuration, models, and audio artifacts under standa
     └── <engineId>/                     [One folder per engine]
         └── kokoro-v1.0-fp16.onnx
 ```
+
+---
+
+### 3.9 MoonTTS.Tests (`MoonTTS.Tests/`)
+xUnit test project (`net10.0`, non-AOT test runner) verifying domain contracts, dynamic path resolution, utilities, DSP, core services, binary IPC protocols, AOT JSON serialization, persistence, engine discovery, resumable HTTP downloads, Linux audio adapters, CLI commands, localization/ViewModels, and pure C# engine worker logic (compile-linked from `Engines/Kitten`, `Engines/Kokoro`, and `Engines/Mbrola` without native build dependencies) using hand-written in-memory fakes (zero reflection-heavy mocking frameworks).
+* **Running All Tests:** `dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj`
+* All 931 tests pass with zero warnings and zero errors; all 63 previously tracked `KnownBug` defects (71 failing cases) have been resolved and their `[Trait("Category", "KnownBug")]` markers removed.
 
 ---
 

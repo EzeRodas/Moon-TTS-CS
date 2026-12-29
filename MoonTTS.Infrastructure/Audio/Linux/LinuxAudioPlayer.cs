@@ -200,12 +200,11 @@ public class LinuxAudioPlayer : IAudioPlayer
                 int remaining = chunk.Length;
                 int currentPos = 0;
 
-                while (remaining > 0 && !linkedToken.IsCancellationRequested)
+                while (remaining >= blockAlign && !linkedToken.IsCancellationRequested)
                 {
                     int bytesToWrite = Math.Min(remaining, sliceSize);
-                    /* Keep multi-byte samples aligned */
-                    if (bytesToWrite > blockAlign)
-                        bytesToWrite -= bytesToWrite % blockAlign;
+                    /* Keep multi-byte samples aligned so partial frames are never written */
+                    bytesToWrite -= bytesToWrite % blockAlign;
 
                     int activeCount = 0;
 
@@ -219,7 +218,7 @@ public class LinuxAudioPlayer : IAudioPlayer
 
                         // SIMD volume scaling in-place
                         float liveVolume = target.VolumeProvider();
-                        SimdAudioProcessor.ScaleVolumeInPlace(scratchBuffer.AsSpan(0, bytesToWrite), liveVolume);
+                        SimdAudioProcessor.ScaleVolumeInPlace(scratchBuffer.AsSpan(0, bytesToWrite), liveVolume, format.BitDepth);
 
                         var writeRes = await target.Session.WriteAsync(
                             scratchBuffer.AsMemory(0, bytesToWrite),
@@ -248,15 +247,23 @@ public class LinuxAudioPlayer : IAudioPlayer
             }
 
             /* Waits until all active sink sessions finish draining their remaining samples */
+            bool anyCompleteAttempted = false;
+            bool anyCompleteSucceeded = false;
             foreach (var target in sessionTargets)
             {
                 if (!target.Session.IsActive)
                     continue;
 
+                anyCompleteAttempted = true;
                 var drainRes = await target.Session.CompleteAsync(linkedToken);
                 if (drainRes.IsFailure)
                     lastWriteError = drainRes.ErrorMessage;
+                else
+                    anyCompleteSucceeded = true;
             }
+
+            if (anyCompleteAttempted && !anyCompleteSucceeded)
+                return Result.Failure(lastWriteError ?? "Failed to finalize audio playback.");
 
             return Result.Success();
         }
@@ -270,11 +277,23 @@ public class LinuxAudioPlayer : IAudioPlayer
         }
         finally
         {
-            Stop();
             lock (_sessionLock)
             {
+                foreach (var target in sessionTargets)
+                {
+                    _activeTargets.Remove(target);
+                    try
+                    {
+                        target.Session.Dispose();
+                    }
+                    catch { }
+                }
+
                 if (ReferenceEquals(_playbackCts, sessionCts))
+                {
                     _playbackCts = null;
+                    _isPaused = false;
+                }
             }
             sessionCts.Dispose();
         }

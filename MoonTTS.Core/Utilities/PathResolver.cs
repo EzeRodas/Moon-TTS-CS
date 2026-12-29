@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace MoonTTS.Core.Utilities;
 
 /* File Structure:
@@ -7,101 +5,46 @@ namespace MoonTTS.Core.Utilities;
         - GetLogsDirectory() : string
         - GetModelsDirectory() : string
         - GetEnginesDirectory() : string
-        - GetXdgDataHome() : string
+        - GetOrThrow(Result<string> result) : string
 */
 
+/* Static convenience wrapper delegating platform directory resolution to PlatformPathProvider.Default */
 public static class PathResolver
 {
     /* Resolves the platform-specific configuration directory */
-    public static string GetConfigDirectory()
-    {
-        /* On windows returns AppData/Moon-TTS */
-        if (OperatingSystem.IsWindows())
-        {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Moon-TTS");
-        }
-
-        /* On macOS saves to ~/Library/Application Support/Moon-TTS */
-        if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
-        {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library",
-                "Application Support", "Moon-TTS");
-        }
-
-        /* On Linux / POSIX follows XDG_CONFIG_HOME, falling back to ~/.config */
-        string? configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        if (string.IsNullOrEmpty(configHome) || !Path.IsPathRooted(configHome))
-        {
-            configHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-        }
-        return Path.Combine(configHome, "Moon-TTS");
-    }
+    public static string GetConfigDirectory() =>
+        GetOrThrow(PlatformPathProvider.Default.GetConfigDirectory());
 
     /* Resolves and creates the directory used for rotating diagnostic logs */
     public static string GetLogsDirectory()
     {
-        string logsPath = Path.Combine(GetConfigDirectory(), "logs");
+        string logsPath = GetOrThrow(PlatformPathProvider.Default.GetLogsDirectory());
         Directory.CreateDirectory(logsPath);
         return logsPath;
     }
 
-    /* Resolves the default directory where downloaded TTS model weights are stored */
+    /* Resolves and creates the default directory where downloaded TTS model weights are stored */
     public static string GetModelsDirectory()
     {
-        string defaultPath;
-
-        if (OperatingSystem.IsWindows())
-        {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            defaultPath = Path.Combine(appData, "Moon-TTS", "models");
-        }
-        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
-        {
-            defaultPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                "Library", "Application Support", "Moon-TTS", "models");
-        }
-        else
-        {
-            defaultPath = Path.Combine(GetXdgDataHome(), "Moon-TTS", "models");
-        }
-
+        string defaultPath = GetOrThrow(PlatformPathProvider.Default.GetModelsDirectory());
         Directory.CreateDirectory(defaultPath);
         return defaultPath;
     }
 
-    /* Resolves the folder engines are installed into (one sub folder per engine, each with an engine.json) */
+    /* Resolves and creates the folder engines are installed into (one sub folder per engine, each with an engine.json) */
     public static string GetEnginesDirectory()
     {
-        string enginesPath;
-
-        if (OperatingSystem.IsWindows())
-        {
-            enginesPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Moon-TTS", "engines");
-        }
-        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
-        {
-            enginesPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library",
-                "Application Support", "Moon-TTS", "engines");
-        }
-        else
-        {
-            enginesPath = Path.Combine(GetXdgDataHome(), "Moon-TTS", "engines");
-        }
-
+        string enginesPath = GetOrThrow(PlatformPathProvider.Default.GetEnginesDirectory());
         Directory.CreateDirectory(enginesPath);
         return enginesPath;
     }
 
-    /* Resolves XDG_DATA_HOME on Linux / POSIX, falling back to ~/.local/share */
-    private static string GetXdgDataHome()
+    /* Unwraps a resolved directory path or throws InvalidOperationException when resolution failed */
+    private static string GetOrThrow(MoonTTS.Domain.Common.Result<string> result)
     {
-        string? dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
-        if (string.IsNullOrEmpty(dataHome) || !Path.IsPathRooted(dataHome))
-        {
-            dataHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
-        }
-        return dataHome;
+        if (result.IsSuccess)
+            return result.Value;
+
+        throw new InvalidOperationException(result.ErrorMessage ?? "Failed to resolve application directory.", result.Exception);
     }
 }

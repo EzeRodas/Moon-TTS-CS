@@ -9,7 +9,7 @@ using MoonTTS.Domain.ValueObjects;
 namespace MoonTTS.Core.Services;
 
 /* File Structure:
-        - HotkeyManager(ISpeechPipeline speechPipeline, IConfigurationRepository repo)
+        - HotkeyManager(ISpeechPipeline speechPipeline, IConfigurationRepository repo, IPathProvider? pathProvider)
         - GetHotkeys() : IReadOnlyList<HotkeyEntry>
         - GetToggleHotkey() : string
         - AssignToggleHotkey(string hotkey) : Result
@@ -18,31 +18,28 @@ namespace MoonTTS.Core.Services;
         - PlayHotkeyAsync(Guid entryId, CancellationToken cancellationToken) : Task<Result>
         - PlayHotkeyByStringAsync(string hotkeyString) : Task<Result>
         - DeleteHotkey(Guid entryId) : Result
-        - GetWavPath(Guid id) : string
+        - GetWavPath(Guid id) : Result<string>
 */
 
 public class HotkeyManager
 {
     private readonly ISpeechPipeline _speechPipeline;
     private readonly IConfigurationRepository _repo;
-
-    /* Base directory for profile hotkey folders and audio files */
-    private readonly string _hotkeysBaseDir;
+    private readonly IPathProvider _pathProvider;
 
     /* Event for the AvaloniaUI to refresh */
     public event Action? OnHotkeysChanged;
     public event Action<string>? OnToggleHotkeyChanged;
 
-    /* Initializes hotkey manager with the unified speech pipeline and configuration repository */
+    /* Initializes hotkey manager with the unified speech pipeline, repository, and dynamic path provider */
     public HotkeyManager(
         ISpeechPipeline speechPipeline,
-        IConfigurationRepository repo)
+        IConfigurationRepository repo,
+        IPathProvider? pathProvider = null)
     {
         _speechPipeline = speechPipeline;
         _repo = repo;
-
-        /* Sets the correct paths */
-        _hotkeysBaseDir = Path.Combine(PathResolver.GetConfigDirectory(), "audio", "profiles");
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
 
         /* pass through the repo for updating UI */
         _repo.HotkeysChanged += () => OnHotkeysChanged?.Invoke();
@@ -78,10 +75,14 @@ public class HotkeyManager
     {
         if (string.IsNullOrWhiteSpace(hotkey))
             return Result.Failure("Hotkey combination cannot be empty.");
+        if (!ShortcutCombo.TryParse(hotkey, out var parsed) || parsed == null)
+            return Result.Failure("Invalid hotkey combination.");
         if (string.IsNullOrWhiteSpace(text))
             return Result.Failure("Phrase text cannot be empty.");
 
-        HotkeyEntry? existing = _repo.Hotkeys.FirstOrDefault(e => string.Equals(e.Hotkey, hotkey, StringComparison.OrdinalIgnoreCase));
+        string canonicalHotkey = parsed.ToString();
+
+        HotkeyEntry? existing = _repo.Hotkeys.FirstOrDefault(e => string.Equals(e.Hotkey, canonicalHotkey, StringComparison.OrdinalIgnoreCase));
         Guid entryId = existing?.Id ?? Guid.NewGuid();
         bool isNew = existing == null;
 
@@ -90,7 +91,11 @@ public class HotkeyManager
             return Result.Failure($"Maximum limit of {AppConstants.MaxHotkeyEntries} entries reached.");
 
         /* Retrieves the path and ensures the profile folder exists before synthesis exports the WAV */
-        string wavPath = GetWavPath(entryId);
+        var wavPathResult = GetWavPath(entryId);
+        if (wavPathResult.IsFailure)
+            return Result.Failure(wavPathResult.ErrorMessage ?? "Failed to resolve hotkey audio path.", wavPathResult.Exception);
+
+        string wavPath = wavPathResult.Value;
         string? wavDir = Path.GetDirectoryName(wavPath);
         if (!string.IsNullOrEmpty(wavDir))
             Directory.CreateDirectory(wavDir);
@@ -111,12 +116,13 @@ public class HotkeyManager
         /* Adds entry only if synthesis succeeded */
         if (isNew)
         {
-            entries.Add(new HotkeyEntry { Id = entryId, Text = text, Hotkey = hotkey });
+            entries.Add(new HotkeyEntry { Id = entryId, Text = text, Hotkey = canonicalHotkey });
         }
         else
         {
             var target = entries.First(e => e.Id == entryId);
             target.Text = text;
+            target.Hotkey = canonicalHotkey;
         }
         
         _repo.SaveHotkeys(entries);
@@ -130,7 +136,11 @@ public class HotkeyManager
         if (entry == null)
             return Result.Failure($"Hotkey entry {entryId} was not found.");
         
-        string wavPath = GetWavPath(entryId);
+        var wavPathResult = GetWavPath(entryId);
+        if (wavPathResult.IsFailure)
+            return Result.Failure(wavPathResult.ErrorMessage ?? "Failed to resolve hotkey audio path.", wavPathResult.Exception);
+
+        string wavPath = wavPathResult.Value;
         if (!File.Exists(wavPath)) 
             return Result.Failure($"Audio file for hotkey '{entry.Hotkey}' does not exist on disk or was not found");
 
@@ -159,7 +169,11 @@ public class HotkeyManager
             return Result.Failure($"Hotkey entry '{entryId}' was not found.");
 
         /* If the hotkey exists, removes the associated WAV file */
-        string wavPath = GetWavPath(entryId);
+        var wavPathResult = GetWavPath(entryId);
+        if (wavPathResult.IsFailure)
+            return Result.Failure(wavPathResult.ErrorMessage ?? "Failed to resolve hotkey audio path.", wavPathResult.Exception);
+
+        string wavPath = wavPathResult.Value;
         if (File.Exists(wavPath))
         {
             try {File.Delete(wavPath);} catch { /* Ignore file lock */ }
@@ -174,13 +188,18 @@ public class HotkeyManager
     }
 
     /* Resolves the absolute file path for a hotkey WAV audio file */
-    private string GetWavPath(Guid id)
+    private Result<string> GetWavPath(Guid id)
     {
+        var profilesDirResult = _pathProvider.GetProfilesDirectory();
+        if (profilesDirResult.IsFailure)
+            return Result<string>.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
+
         var activeProfileName = _repo.ProfileData.ActiveProfileName;
-        var activeProfile = _repo.ProfileData.Profiles.FirstOrDefault(p => p.Name == activeProfileName)
+        var activeProfile = _repo.ProfileData.Profiles.FirstOrDefault(p =>
+                                string.Equals(p.Name, activeProfileName, StringComparison.OrdinalIgnoreCase))
                             ?? _repo.ProfileData.Profiles.FirstOrDefault();
 
         string folderName = activeProfile?.FolderName ?? ProfileManager.DefaultProfileName;
-        return Path.Combine(_hotkeysBaseDir, folderName, $"{id}.wav");
+        return Result<string>.Success(Path.Combine(profilesDirResult.Value, folderName, $"{id}.wav"));
     }
 }

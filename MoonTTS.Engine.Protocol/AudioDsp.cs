@@ -66,8 +66,15 @@ public static class AudioDsp
             int limit = count - shortVecSize;
             for (; i <= limit; i += shortVecSize)
             {
-                var vf0 = Vector.Min(Vector.Max(new Vector<float>(floatSamples.Slice(i, floatVecSize)), minOne), maxOne) * scale;
-                var vf1 = Vector.Min(Vector.Max(new Vector<float>(floatSamples.Slice(i + floatVecSize, floatVecSize)), minOne), maxOne) * scale;
+                var raw0 = new Vector<float>(floatSamples.Slice(i, floatVecSize));
+                var raw1 = new Vector<float>(floatSamples.Slice(i + floatVecSize, floatVecSize));
+
+                /* Replace NaN lanes with zero before clamping so they become silence instead of spikes */
+                raw0 = Vector.ConditionalSelect(Vector.Equals(raw0, raw0), raw0, zero);
+                raw1 = Vector.ConditionalSelect(Vector.Equals(raw1, raw1), raw1, zero);
+
+                var vf0 = Vector.Min(Vector.Max(raw0, minOne), maxOne) * scale;
+                var vf1 = Vector.Min(Vector.Max(raw1, minOne), maxOne) * scale;
 
                 /* Round to nearest integer consistently with scalar path */
                 vf0 += Vector.ConditionalSelect(Vector.GreaterThanOrEqual(vf0, zero), posHalf, negHalf);

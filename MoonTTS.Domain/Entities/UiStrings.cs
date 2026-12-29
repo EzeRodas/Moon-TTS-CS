@@ -4,134 +4,134 @@ namespace MoonTTS.Domain.Entities;
 public sealed class UiStrings
 {
     /* Tray Menu & App */
-    public string TrayOpen { get; init; } = "Open Moon-TTS";
-    public string TraySettings { get; init; } = "Settings";
-    public string TrayExit { get; init; } = "Exit";
+    public string TrayOpen { get; set; } = "Open Moon-TTS";
+    public string TraySettings { get; set; } = "Settings";
+    public string TrayExit { get; set; } = "Exit";
 
     /* MainWindow HUD */
-    public string AboutTooltip { get; init; } = "About";
-    public string AboutAria { get; init; } = "About Moon-TTS on GitHub";
-    public string DragWindowAria { get; init; } = "Drag Window";
-    public string OpenSettingsAria { get; init; } = "Open Settings";
-    public string InputBoxAria { get; init; } = "Text to synthesize";
-    public string InsertTextPlaceholder { get; init; } = "Insert text to synthesize";
-    public string PauseResumeAria { get; init; } = "Pause or Resume Playback";
-    public string StopPlaybackAria { get; init; } = "Stop Playback";
-    public string SpeakTextAria { get; init; } = "Speak Text";
-    public string HideWindowAria { get; init; } = "Hide Window";
-    public string NoModelSelected { get; init; } = "Please select a model before synthesizing.";
-    public string SpeechSynthesisFailed { get; init; } = "Speech synthesis failed.";
+    public string AboutTooltip { get; set; } = "About";
+    public string AboutAria { get; set; } = "About Moon-TTS on GitHub";
+    public string DragWindowAria { get; set; } = "Drag Window";
+    public string OpenSettingsAria { get; set; } = "Open Settings";
+    public string InputBoxAria { get; set; } = "Text to synthesize";
+    public string InsertTextPlaceholder { get; set; } = "Insert text to synthesize";
+    public string PauseResumeAria { get; set; } = "Pause or Resume Playback";
+    public string StopPlaybackAria { get; set; } = "Stop Playback";
+    public string SpeakTextAria { get; set; } = "Speak Text";
+    public string HideWindowAria { get; set; } = "Hide Window";
+    public string NoModelSelected { get; set; } = "Please select a model before synthesizing.";
+    public string SpeechSynthesisFailed { get; set; } = "Speech synthesis failed.";
 
     /* Quick Settings */
-    public string QuickSettingsTitle { get; init; } = "Quick settings";
-    public string SwitchSettingsModeAria { get; init; } = "Switch Settings Mode";
-    public string AdvancedSettingsTooltip { get; init; } = "Advanced Settings";
-    public string CloseSettingsAria { get; init; } = "Close Settings";
-    public string CloseEscapeTooltip { get; init; } = "Close (Escape)";
-    public string ModelLabel { get; init; } = "Model";
-    public string EngineManagementInfoAria { get; init; } = "Engine Management Information";
-    public string DownloadEngineInfoTooltip { get; init; } = "To download a TTS Engine please head to the \"Engine Management\" tab on the Advanced Settings menu.";
-    public string DownloadEngineHoverTooltip { get; init; } = "To download a TTS Engine please head to the \"Engine Management\" tab on the Advanced Settings menu. Click to open it.";
-    public string VoiceLabel { get; init; } = "Voice";
-    public string LoadingVoices { get; init; } = "Loading...";
-    public string AudioOutputLabel { get; init; } = "Audio Output";
-    public string MonitoringLabel { get; init; } = "Monitoring";
-    public string UnselectedModel { get; init; } = "Unselected";
-    public string DefaultSystemDevice { get; init; } = "Default System Device";
+    public string QuickSettingsTitle { get; set; } = "Quick settings";
+    public string SwitchSettingsModeAria { get; set; } = "Switch Settings Mode";
+    public string AdvancedSettingsTooltip { get; set; } = "Advanced Settings";
+    public string CloseSettingsAria { get; set; } = "Close Settings";
+    public string CloseEscapeTooltip { get; set; } = "Close (Escape)";
+    public string ModelLabel { get; set; } = "Model";
+    public string EngineManagementInfoAria { get; set; } = "Engine Management Information";
+    public string DownloadEngineInfoTooltip { get; set; } = "To download a TTS Engine please head to the \"Engine Management\" tab on the Advanced Settings menu.";
+    public string DownloadEngineHoverTooltip { get; set; } = "To download a TTS Engine please head to the \"Engine Management\" tab on the Advanced Settings menu. Click to open it.";
+    public string VoiceLabel { get; set; } = "Voice";
+    public string LoadingVoices { get; set; } = "Loading...";
+    public string AudioOutputLabel { get; set; } = "Audio Output";
+    public string MonitoringLabel { get; set; } = "Monitoring";
+    public string UnselectedModel { get; set; } = "Unselected";
+    public string DefaultSystemDevice { get; set; } = "Default System Device";
 
     /* Advanced Sidebar */
-    public string BackToQuickSettings { get; init; } = "< Quick Settings";
-    public string ExitMoonTts { get; init; } = "Exit Moon-TTS";
-    public string AdvancedHeader { get; init; } = "ADVANCED";
-    public string GeneralTab { get; init; } = "General";
-    public string AudioTab { get; init; } = "Audio";
-    public string DictionaryTab { get; init; } = "Dictionary";
-    public string TtsEngineTab { get; init; } = "TTS Engine";
-    public string EngineManagementTab { get; init; } = "Engine Management";
-    public string HotkeysTab { get; init; } = "Hotkeys";
-    public string HistoryTab { get; init; } = "History";
+    public string BackToQuickSettings { get; set; } = "< Quick Settings";
+    public string ExitMoonTts { get; set; } = "Exit Moon-TTS";
+    public string AdvancedHeader { get; set; } = "ADVANCED";
+    public string GeneralTab { get; set; } = "General";
+    public string AudioTab { get; set; } = "Audio";
+    public string DictionaryTab { get; set; } = "Dictionary";
+    public string TtsEngineTab { get; set; } = "TTS Engine";
+    public string EngineManagementTab { get; set; } = "Engine Management";
+    public string HotkeysTab { get; set; } = "Hotkeys";
+    public string HistoryTab { get; set; } = "History";
 
     /* General Tab */
-    public string GeneralSettingsTitle { get; init; } = "General Settings";
-    public string GeneralSettingsDesc { get; init; } = "Configure startup display and window behavior.";
-    public string LanguageLabel { get; init; } = "Language";
-    public string AlwaysOnTopCheck { get; init; } = "Keep HUD always on top of other windows, including fullscreen and borderless apps";
-    public string HideOnSynthCheck { get; init; } = "Hide HUD automatically when speech begins";
-    public string QueueSpeechCheck { get; init; } = "Queue speech messages instead of interrupting active playback";
-    public string RememberPositionCheck { get; init; } = "Remember HUD window coordinates on screen";
-    public string StartMinimizedCheck { get; init; } = "Start minimized to system tray";
-    public string CreateVirtualMicCheck { get; init; } = "Create Linux Virtual Microphone null-sink on startup";
-    public string OpenLogsButton { get; init; } = "Open Logs Folder";
+    public string GeneralSettingsTitle { get; set; } = "General Settings";
+    public string GeneralSettingsDesc { get; set; } = "Configure startup display and window behavior.";
+    public string LanguageLabel { get; set; } = "Language";
+    public string AlwaysOnTopCheck { get; set; } = "Keep HUD always on top of other windows, including fullscreen and borderless apps";
+    public string HideOnSynthCheck { get; set; } = "Hide HUD automatically when speech begins";
+    public string QueueSpeechCheck { get; set; } = "Queue speech messages instead of interrupting active playback";
+    public string RememberPositionCheck { get; set; } = "Remember HUD window coordinates on screen";
+    public string StartMinimizedCheck { get; set; } = "Start minimized to system tray";
+    public string CreateVirtualMicCheck { get; set; } = "Create Linux Virtual Microphone null-sink on startup";
+    public string OpenLogsButton { get; set; } = "Open Logs Folder";
 
     /* Audio Tab */
-    public string AudioSettingsTitle { get; init; } = "Audio Settings";
-    public string AudioPlaybackLabel { get; init; } = "Audio Playback";
-    public string AudioMonitoringVirtualMicLabel { get; init; } = "Audio Monitoring (Virtual Mic)";
+    public string AudioSettingsTitle { get; set; } = "Audio Settings";
+    public string AudioPlaybackLabel { get; set; } = "Audio Playback";
+    public string AudioMonitoringVirtualMicLabel { get; set; } = "Audio Monitoring (Virtual Mic)";
 
     /* Dictionary Tab */
-    public string PhoneticDictionaryTitle { get; init; } = "Phonetic Dictionary";
-    public string AddWordReplacementLabel { get; init; } = "Add Word Replacement";
-    public string OriginalWordPlaceholder { get; init; } = "Original word";
-    public string SpellingReplacementPlaceholder { get; init; } = "Spelling replacement";
-    public string AddButton { get; init; } = "Add";
-    public string CaseSensitiveCheck { get; init; } = "Case sensitive";
-    public string DeleteDictionaryEntryAria { get; init; } = "Delete Dictionary Entry";
-    public string DeleteButton { get; init; } = "Delete";
+    public string PhoneticDictionaryTitle { get; set; } = "Phonetic Dictionary";
+    public string AddWordReplacementLabel { get; set; } = "Add Word Replacement";
+    public string OriginalWordPlaceholder { get; set; } = "Original word";
+    public string SpellingReplacementPlaceholder { get; set; } = "Spelling replacement";
+    public string AddButton { get; set; } = "Add";
+    public string CaseSensitiveCheck { get; set; } = "Case sensitive";
+    public string DeleteDictionaryEntryAria { get; set; } = "Delete Dictionary Entry";
+    public string DeleteButton { get; set; } = "Delete";
 
     /* TTS Engine Tab */
-    public string TtsEngineConfigTitle { get; init; } = "TTS Engine Configuration";
-    public string ActiveModelLabel { get; init; } = "Active Model";
-    public string VoicePresetLabel { get; init; } = "Voice Preset";
-    public string SynthesisSpeedLabel { get; init; } = "Synthesis Speed";
-    public string CustomModelsDirectoryLabel { get; init; } = "Custom Models Directory";
-    public string CustomModelsDirectoryPlaceholder { get; init; } = "Default (~/.local/share/Moon-TTS/models/)";
+    public string TtsEngineConfigTitle { get; set; } = "TTS Engine Configuration";
+    public string ActiveModelLabel { get; set; } = "Active Model";
+    public string VoicePresetLabel { get; set; } = "Voice Preset";
+    public string SynthesisSpeedLabel { get; set; } = "Synthesis Speed";
+    public string CustomModelsDirectoryLabel { get; set; } = "Custom Models Directory";
+    public string CustomModelsDirectoryPlaceholder { get; set; } = "Default (~/.local/share/Moon-TTS/models/)";
 
     /* Engine Management Tab */
-    public string EngineManagementTitle { get; init; } = "Engine Management";
-    public string EngineManagementDesc { get; init; } = "Manage, download, and delete local neural model files.";
-    public string InstalledBadge { get; init; } = "✓ Installed";
-    public string DownloadButton { get; init; } = "Download";
-    public string CancelDownloadButton { get; init; } = "Cancel";
-    public string RescanEnginesButton { get; init; } = "Rescan Engines";
-    public string ModelDownloadFailed { get; init; } = "Model download failed.";
-    public string SizeTagFormat { get; init; } = "Size: {0} MB";
-    public string RamUsageTagFormat { get; init; } = "Ram usage: {0} MB";
-    public string CpuUsageTagFormat { get; init; } = "CPU usage: {0}";
-    public string SingleLanguageTagFormat { get; init; } = "Language: {0}";
-    public string MultipleLanguagesTagFormat { get; init; } = "Languages: {0}";
+    public string EngineManagementTitle { get; set; } = "Engine Management";
+    public string EngineManagementDesc { get; set; } = "Manage, download, and delete local neural model files.";
+    public string InstalledBadge { get; set; } = "✓ Installed";
+    public string DownloadButton { get; set; } = "Download";
+    public string CancelDownloadButton { get; set; } = "Cancel";
+    public string RescanEnginesButton { get; set; } = "Rescan Engines";
+    public string ModelDownloadFailed { get; set; } = "Model download failed.";
+    public string SizeTagFormat { get; set; } = "Size: {0} MB";
+    public string RamUsageTagFormat { get; set; } = "Ram usage: {0} MB";
+    public string CpuUsageTagFormat { get; set; } = "CPU usage: {0}";
+    public string SingleLanguageTagFormat { get; set; } = "Language: {0}";
+    public string MultipleLanguagesTagFormat { get; set; } = "Languages: {0}";
 
     /* Hotkeys Tab */
-    public string GlobalHotkeysTitle { get; init; } = "Global Hotkeys";
-    public string GlobalToggleShortcutLabel { get; init; } = "Global Toggle Shortcut";
-    public string ActiveProfileLabel { get; init; } = "Active Profile";
-    public string RenameButton { get; init; } = "Rename";
-    public string ProfileNamePlaceholder { get; init; } = "Profile name...";
-    public string SaveButton { get; init; } = "Save";
-    public string CancelButton { get; init; } = "Cancel";
-    public string ChangeButton { get; init; } = "Change";
-    public string PressKeysEscToCancel { get; init; } = "Press keys... (Esc to cancel)";
-    public string PressKeys { get; init; } = "Press keys...";
-    public string RecordShortcut { get; init; } = "Record shortcut...";
-    public string NoneText { get; init; } = "None";
-    public string AddPhraseShortcutLabel { get; init; } = "Add Phrase Shortcut";
-    public string PhraseToSynthesizePlaceholder { get; init; } = "Phrase to synthesize";
-    public string PlayHotkeyPhraseAria { get; init; } = "Play Hotkey Phrase";
-    public string DeleteHotkeyAria { get; init; } = "Delete Hotkey";
-    public string PlayButton { get; init; } = "Play";
+    public string GlobalHotkeysTitle { get; set; } = "Global Hotkeys";
+    public string GlobalToggleShortcutLabel { get; set; } = "Global Toggle Shortcut";
+    public string ActiveProfileLabel { get; set; } = "Active Profile";
+    public string RenameButton { get; set; } = "Rename";
+    public string ProfileNamePlaceholder { get; set; } = "Profile name...";
+    public string SaveButton { get; set; } = "Save";
+    public string CancelButton { get; set; } = "Cancel";
+    public string ChangeButton { get; set; } = "Change";
+    public string PressKeysEscToCancel { get; set; } = "Press keys... (Esc to cancel)";
+    public string PressKeys { get; set; } = "Press keys...";
+    public string RecordShortcut { get; set; } = "Record shortcut...";
+    public string NoneText { get; set; } = "None";
+    public string AddPhraseShortcutLabel { get; set; } = "Add Phrase Shortcut";
+    public string PhraseToSynthesizePlaceholder { get; set; } = "Phrase to synthesize";
+    public string PlayHotkeyPhraseAria { get; set; } = "Play Hotkey Phrase";
+    public string DeleteHotkeyAria { get; set; } = "Delete Hotkey";
+    public string PlayButton { get; set; } = "Play";
 
     /* History Tab */
-    public string SynthesisHistoryTitle { get; init; } = "Synthesis History";
-    public string ClearAllButton { get; init; } = "Clear All";
-    public string PlayHistoryEntryAria { get; init; } = "Play History Entry";
-    public string DeleteHistoryEntryAria { get; init; } = "Delete History Entry";
+    public string SynthesisHistoryTitle { get; set; } = "Synthesis History";
+    public string ClearAllButton { get; set; } = "Clear All";
+    public string PlayHistoryEntryAria { get; set; } = "Play History Entry";
+    public string DeleteHistoryEntryAria { get; set; } = "Delete History Entry";
 
     /* Status & Error Messages */
-    public string ModelNotInstalled { get; init; } = "Model not installed. For download please head to the advanced settings menu";
-    public string ModelSwitchFailed { get; init; } = "Model switch failed.";
-    public string ProfileSwitchFailed { get; init; } = "Failed to switch profile.";
-    public string ProfileRenameFailed { get; init; } = "Failed to rename profile.";
-    public string ProfileCreateFailed { get; init; } = "Failed to create profile.";
-    public string ProfileDeleteFailed { get; init; } = "Failed to delete profile.";
-    public string PhraseAssignFailed { get; init; } = "Failed to assign phrase shortcut.";
-    public string PhrasePlayFailed { get; init; } = "Failed to play hotkey phrase.";
+    public string ModelNotInstalled { get; set; } = "Model not installed. For download please head to the advanced settings menu";
+    public string ModelSwitchFailed { get; set; } = "Model switch failed.";
+    public string ProfileSwitchFailed { get; set; } = "Failed to switch profile.";
+    public string ProfileRenameFailed { get; set; } = "Failed to rename profile.";
+    public string ProfileCreateFailed { get; set; } = "Failed to create profile.";
+    public string ProfileDeleteFailed { get; set; } = "Failed to delete profile.";
+    public string PhraseAssignFailed { get; set; } = "Failed to assign phrase shortcut.";
+    public string PhrasePlayFailed { get; set; } = "Failed to play hotkey phrase.";
 }

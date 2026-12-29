@@ -43,4 +43,8 @@
     <ProjectReference Include="..\MoonTTS.Core\MoonTTS.Core.csproj" />
     <ProjectReference Include="..\MoonTTS.Infrastructure\MoonTTS.Infrastructure.csproj" />
     </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MoonTTS.Tests" />
+  </ItemGroup>
 </Project>

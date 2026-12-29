@@ -8,13 +8,13 @@ using MoonTTS.Domain.ValueObjects;
 namespace MoonTTS.Infrastructure.Persistence;
 
 /* File Structure:
-        - JsonConfigurationRepository()
+        - JsonConfigurationRepository(IPathProvider? pathProvider)
         - LoadAll() : void
         - SaveAppConfig(AppConfig config) : void
-        - SaveDictionary(List<DictionaryEntry> entries) : void
+        - SaveDictionary(IReadOnlyList<DictionaryEntry> entries) : void
         - SaveProfileData(ProfileDataStore profile) : void
-        - SaveHotkeys(List<HotkeyEntry> entries) : void
-        - SaveHistory(List<HistoryEntry> entires) : void
+        - SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) : void
+        - SaveHistory(IReadOnlyList<HistoryEntry> entries) : void
         - GetEngineConfig(ModelId model) : EngineConfig
         - SaveEngineConfig(ModelId model, EngineConfig config) : void
         - GetEngineConfigPath(ModelId model) : string
@@ -26,7 +26,7 @@ namespace MoonTTS.Infrastructure.Persistence;
 
 public class JsonConfigurationRepository : IConfigurationRepository
 {
-    private readonly string _configDirectory;
+    private readonly IPathProvider _pathProvider;
     private readonly Lock _processLock = new();
 
     public AppConfig AppConfig { get; private set; } = new();
@@ -44,10 +44,10 @@ public class JsonConfigurationRepository : IConfigurationRepository
     public event Action? HotkeysChanged;
     public event Action? HistoryChanged;
 
-    public JsonConfigurationRepository()
+    /* Initializes the repository with a dynamic path provider and loads persisted state */
+    public JsonConfigurationRepository(IPathProvider? pathProvider = null)
     {
-        _configDirectory = PathResolver.GetConfigDirectory();
-        Directory.CreateDirectory(_configDirectory);
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
         LoadAll();
     }
 
@@ -165,7 +165,14 @@ public class JsonConfigurationRepository : IConfigurationRepository
     /* Deserializes a JSON config file; quarantines corrupted files into a .corrupt.bak copy before falling back */
     private T? LoadInternal<T>(string relativePath, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
-        string fullPath = Path.Combine(_configDirectory, relativePath);
+        var dirResult = _pathProvider.GetConfigDirectory();
+        if (dirResult.IsFailure)
+        {
+            AppLogger.Error("JsonConfigurationRepository", $"Failed to resolve config directory when loading '{relativePath}': {dirResult.ErrorMessage}", dirResult.Exception);
+            return default;
+        }
+
+        string fullPath = Path.Combine(dirResult.Value, relativePath);
         if (!File.Exists(fullPath)) return default;
         try
         {
@@ -194,7 +201,14 @@ public class JsonConfigurationRepository : IConfigurationRepository
     /* Atomically writes JSON via a cross-process-unique temp file with flush-to-disk before rename */
     private void SaveInternal<T>(string relativePath, T data, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
-        string fullPath = Path.Combine(_configDirectory, relativePath);
+        var dirResult = _pathProvider.GetConfigDirectory();
+        if (dirResult.IsFailure)
+        {
+            AppLogger.Error("JsonConfigurationRepository", $"Failed to resolve config directory when saving '{relativePath}': {dirResult.ErrorMessage}", dirResult.Exception);
+            return;
+        }
+
+        string fullPath = Path.Combine(dirResult.Value, relativePath);
         string tempPath = $"{fullPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -218,17 +232,20 @@ public class JsonConfigurationRepository : IConfigurationRepository
         }
     }
 
+    /* Resolves and sanitizes the active profile folder name so it stays confined inside audio/profiles/ */
     private string GetActiveProfileFolder()
     {
         /* Ifno profiles available returns default */
         if (ProfileData.Profiles == null || ProfileData.Profiles.Count == 0)
             return "Default";
 
-        /* Retrieves the profile with the matching name */
-        var activeProfile = ProfileData.Profiles.FirstOrDefault(p => p.Name == ProfileData.ActiveProfileName);
+        /* Retrieves the profile with the matching name (case-insensitive) */
+        var activeProfile = ProfileData.Profiles.FirstOrDefault(p =>
+            string.Equals(p.Name, ProfileData.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
 
-        /* Returns it folder name, or fallbacks to the first profile's folder. */
-        return activeProfile?.FolderName ?? ProfileData.Profiles[0].FolderName;
+        /* Returns its sanitized folder name, or falls back to the first profile's sanitized folder. */
+        string folderName = activeProfile?.FolderName ?? ProfileData.Profiles[0].FolderName;
+        return PathSanitizer.SanitizeFolderName(folderName);
     }
 
     public void SetActiveProfile(string profileName)

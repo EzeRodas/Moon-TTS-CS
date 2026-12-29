@@ -68,7 +68,11 @@ public sealed class ShortcutCombo : IEquatable<ShortcutCombo>
             )
                 win = true;
             else
+            {
+                if (mainKey != null)
+                    return false;
                 mainKey = token;
+            }
         }
 
         if (string.IsNullOrEmpty(mainKey) || (!ctrl && !alt && !shift && !win && !IsFunctionKey(mainKey)))

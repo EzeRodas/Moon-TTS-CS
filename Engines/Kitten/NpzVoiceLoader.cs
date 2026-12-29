@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace MoonTTS.Engine.Kitten;
@@ -38,15 +39,42 @@ public static class NpzVoiceLoader
                 totalRead += read;
             }
 
-            if (buffer.Length < 10)
+            if (buffer.Length < 10
+                || buffer[0] != 0x93
+                || buffer[1] != (byte)'N'
+                || buffer[2] != (byte)'U'
+                || buffer[3] != (byte)'M'
+                || buffer[4] != (byte)'P'
+                || buffer[5] != (byte)'Y')
                 continue;
 
-            ushort headerLen = BitConverter.ToUInt16(buffer, 8);
-            int dataOffset = 10 + headerLen;
+            byte major = buffer[6];
+            long dataOffset;
+            if (major == 1)
+            {
+                ushort headerLen = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(8, 2));
+                dataOffset = 10L + headerLen;
+            }
+            else if (major >= 2)
+            {
+                if (buffer.Length < 12)
+                    continue;
 
-            int floatCount = (buffer.Length - dataOffset) / sizeof(float);
+                uint headerLen = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(8, 4));
+                dataOffset = 12L + headerLen;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (dataOffset < 0 || dataOffset > buffer.Length)
+                continue;
+
+            int offset = (int)dataOffset;
+            int floatCount = (buffer.Length - offset) / sizeof(float);
             float[] floats = new float[floatCount];
-            Buffer.BlockCopy(buffer, dataOffset, floats, 0, floatCount * sizeof(float));
+            Buffer.BlockCopy(buffer, offset, floats, 0, floatCount * sizeof(float));
 
             result[key] = floats;
         }
@@ -65,10 +93,10 @@ public static class NpzVoiceLoader
         }
 
         int maxIndex = (matrix.Length / EmbeddingDim) - 1;
-        int refId = Math.Clamp(tokenCount - 1, 0, maxIndex);
+        int rowIndex = tokenCount <= 1 ? 0 : Math.Min(tokenCount - 1, maxIndex);
 
         float[] style = new float[EmbeddingDim];
-        Array.Copy(matrix, refId * EmbeddingDim, style, 0, EmbeddingDim);
+        Array.Copy(matrix, rowIndex * EmbeddingDim, style, 0, EmbeddingDim);
         return style;
     }
 }

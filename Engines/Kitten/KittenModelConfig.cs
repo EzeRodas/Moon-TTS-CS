@@ -10,6 +10,7 @@ namespace MoonTTS.Engine.Kitten;
             - DefaultLanguage
             - Languages
             - Voices
+            - NormalizeCaseInsensitive<TValue>(Dictionary<string, TValue>?) : Dictionary<string, TValue>
         - KittenLanguageEntry (Class)
             - Model
             - ModelFile
@@ -42,13 +43,40 @@ public sealed class KittenRepoConfig
     [JsonPropertyName("default_language")]
     public string? DefaultLanguage { get; set; }
 
+    private Dictionary<string, KittenLanguageEntry> _languages = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, List<KittenVoiceDescriptor>> _voices = new(StringComparer.OrdinalIgnoreCase);
+
     /* Per-language ONNX graph and voice pack filenames */
     [JsonPropertyName("languages")]
-    public Dictionary<string, KittenLanguageEntry> Languages { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, KittenLanguageEntry> Languages
+    {
+        get => _languages;
+        set => _languages = NormalizeCaseInsensitive(value);
+    }
 
     /* Per-language voice metadata catalog */
     [JsonPropertyName("voices")]
-    public Dictionary<string, List<KittenVoiceDescriptor>> Voices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<KittenVoiceDescriptor>> Voices
+    {
+        get => _voices;
+        set => _voices = NormalizeCaseInsensitive(value);
+    }
+
+    /* Copies an incoming dictionary into an OrdinalIgnoreCase dictionary without throwing on duplicate case-variant keys */
+    internal static Dictionary<string, TValue> NormalizeCaseInsensitive<TValue>(Dictionary<string, TValue>? source)
+    {
+        if (source == null)
+            return new Dictionary<string, TValue>(StringComparer.OrdinalIgnoreCase);
+
+        if (source.Comparer.Equals(StringComparer.OrdinalIgnoreCase))
+            return source;
+
+        var normalized = new Dictionary<string, TValue>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, TValue> entry in source)
+            normalized[entry.Key] = entry.Value;
+
+        return normalized;
+    }
 }
 
 /* Per-language file mapping inside KittenTTS 2.0 config.json */
@@ -62,9 +90,15 @@ public sealed class KittenLanguageEntry
     [JsonPropertyName("model_file")]
     public string ModelFile { get; set; } = string.Empty;
 
+    private Dictionary<string, string>? _modelFiles;
+
     /* Optional quantization-to-ONNX filename map ("int8", "int4") */
     [JsonPropertyName("model_files")]
-    public Dictionary<string, string>? ModelFiles { get; set; }
+    public Dictionary<string, string>? ModelFiles
+    {
+        get => _modelFiles;
+        set => _modelFiles = value == null ? null : KittenRepoConfig.NormalizeCaseInsensitive(value);
+    }
 
     /* Voice style embedding archive filename (e.g. "voices_en.npz") */
     [JsonPropertyName("voices")]

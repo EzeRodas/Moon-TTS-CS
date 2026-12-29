@@ -43,7 +43,7 @@ public static class DownloadModelCommand
 
             var progress = new Progress<double>(percent =>
             {
-                Terminal.RenderProgressBar($"Downloading {modelId}", (int)(percent * 100));
+                Terminal.RenderProgressBar($"Downloading {modelId}", (int)Math.Round(percent));
             });
 
             var result = await downloadManager.DownloadModelAsync(modelId, progress, cancellationToken);

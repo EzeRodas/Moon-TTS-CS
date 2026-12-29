@@ -75,18 +75,17 @@ public class TtsEngineProvider : ITtsEngineProvider, IDisposable
                     .ConfigureAwait(false);
                 previousEngine = prev;
 
-                /* A failed load leaves the shared empty engine in place so callers get a clear "not available" state */
+                /* A failed load keeps _currentEngine unset so subsequent calls retry while returning the empty engine */
                 if (result.IsFailure)
                 {
                     AppLogger.Error("TtsEngineProvider", $"Failed to load TTS engine: {result.ErrorMessage}", result.Exception);
-                    _currentEngine = EmptyEngine;
                 }
                 else
                 {
                     engineChanged = true;
                 }
             }
-            existing = _currentEngine!;
+            existing = _currentEngine ?? EmptyEngine;
         }
         finally
         {

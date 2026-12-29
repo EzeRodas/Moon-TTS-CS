@@ -7,7 +7,8 @@ using MoonTTS.Engine.Protocol;
 namespace MoonTTS.Infrastructure.Tts;
 
 /* File Structure:
-        - EngineCatalog(string? enginesDirectory)
+        - EngineCatalog(IPathProvider? pathProvider)
+        - EngineCatalog(string enginesDirectory)
         - GetAvailableModels() : IEnumerable<ModelMetadata>
         - GetEngines() : IReadOnlyList<EngineDescriptor>
         - GetModelMetadata(ModelId modelId) : ModelMetadata?
@@ -15,6 +16,7 @@ namespace MoonTTS.Infrastructure.Tts;
         - GetEngine(string engineId) : EngineDescriptor?
         - Refresh() : void
         - GetCachedEngines() : IReadOnlyList<EngineDescriptor>
+        - ResolveEnginesDirectory() : string?
         - ScanEngines(string enginesDirectory) : IReadOnlyList<EngineDescriptor>
         - TryLoadEngine(string engineDirectory) : EngineDescriptor?
         - TryResolveExecutable(string engineDirectory, string executable) : string?
@@ -24,14 +26,22 @@ namespace MoonTTS.Infrastructure.Tts;
    Engines are never referenced by the host code; adding one only requires dropping its folder in place */
 public class EngineCatalog : IModelRegistry
 {
-    private readonly string _enginesDirectory;
+    private readonly IPathProvider _pathProvider;
+    private readonly string? _enginesDirectoryOverride;
     private readonly Lock _cacheLock = new();
     private IReadOnlyList<EngineDescriptor>? _cachedEngines;
 
-    /* Scans the given folder, or the platform engines folder when none is provided */
-    public EngineCatalog(string? enginesDirectory = null)
+    /* Resolves the engines directory dynamically via the provided or default path provider */
+    public EngineCatalog(IPathProvider? pathProvider = null)
     {
-        _enginesDirectory = enginesDirectory ?? PathResolver.GetEnginesDirectory();
+        _pathProvider = pathProvider ?? PlatformPathProvider.Default;
+    }
+
+    /* Scans the explicitly specified folder instead of querying the path provider */
+    public EngineCatalog(string enginesDirectory)
+    {
+        _enginesDirectoryOverride = enginesDirectory;
+        _pathProvider = PlatformPathProvider.Default;
     }
 
     /* Returns every model of every installed engine */
@@ -71,7 +81,10 @@ public class EngineCatalog : IModelRegistry
     /* Re-scans the engines directory on disk to pick up newly added or removed engine folders */
     public void Refresh()
     {
-        var scanned = ScanEngines(_enginesDirectory);
+        string? enginesDirectory = ResolveEnginesDirectory();
+        var scanned = enginesDirectory == null
+            ? Array.Empty<EngineDescriptor>()
+            : ScanEngines(enginesDirectory);
         lock (_cacheLock)
         {
             _cachedEngines = scanned;
@@ -83,9 +96,31 @@ public class EngineCatalog : IModelRegistry
     {
         lock (_cacheLock)
         {
-            _cachedEngines ??= ScanEngines(_enginesDirectory);
+            if (_cachedEngines == null)
+            {
+                string? enginesDirectory = ResolveEnginesDirectory();
+                _cachedEngines = enginesDirectory == null
+                    ? Array.Empty<EngineDescriptor>()
+                    : ScanEngines(enginesDirectory);
+            }
             return _cachedEngines;
         }
+    }
+
+    /* Resolves the engines directory from the explicit override or dynamic path provider */
+    private string? ResolveEnginesDirectory()
+    {
+        if (_enginesDirectoryOverride != null)
+            return _enginesDirectoryOverride;
+
+        var dirResult = _pathProvider.GetEnginesDirectory();
+        if (dirResult.IsFailure)
+        {
+            AppLogger.Error("EngineCatalog", dirResult.ErrorMessage ?? "Failed to resolve engines directory.", dirResult.Exception);
+            return null;
+        }
+
+        return dirResult.Value;
     }
 
     /* Loads every valid engine folder. Invalid manifests are reported and skipped so one broken engine
@@ -140,8 +175,20 @@ public class EngineCatalog : IModelRegistry
                 return null;
             }
 
+            if (manifest.Models == null)
+            {
+                AppLogger.Warning("EngineCatalog", $"Skipping '{manifestPath}': 'models' must not be null.");
+                return null;
+            }
+
+            if (manifest.Models.Any(m => m != null && !string.IsNullOrWhiteSpace(m.Id) && m.DownloadFiles == null))
+            {
+                AppLogger.Warning("EngineCatalog", $"Skipping '{manifestPath}': model 'downloadFiles' must not be null.");
+                return null;
+            }
+
             var models = manifest.Models
-                .Where(m => !string.IsNullOrWhiteSpace(m.Id))
+                .Where(m => m != null && !string.IsNullOrWhiteSpace(m.Id))
                 .Select(m => new ModelMetadata(
                     new ModelId(manifest.Id, m.Id),
                     string.IsNullOrWhiteSpace(m.DisplayName) ? m.Id : m.DisplayName,
@@ -169,7 +216,7 @@ public class EngineCatalog : IModelRegistry
         }
     }
 
-    /* Resolves the worker path relative to the engine folder while preventing path traversal outside it */
+    /* Resolves the worker path relative to the engine folder while preventing path traversal and escaping symlinks */
     private static string? TryResolveExecutable(string engineDirectory, string executable)
     {
         string normalizedRoot = Path.GetFullPath(engineDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -184,7 +231,22 @@ public class EngineCatalog : IModelRegistry
             return null;
 
         if (OperatingSystem.IsWindows() && !File.Exists(path) && File.Exists(path + ".exe"))
-            return path + ".exe";
+            path += ".exe";
+
+        try
+        {
+            FileSystemInfo? linkTarget = File.ResolveLinkTarget(path, returnFinalTarget: true);
+            if (linkTarget != null)
+            {
+                string resolvedTarget = Path.GetFullPath(linkTarget.FullName);
+                if (!resolvedTarget.StartsWith(normalizedRoot, cmp))
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            /* Non-existent executable path has no symlink target to escape via */
+        }
 
         return path;
     }

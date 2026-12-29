@@ -324,7 +324,7 @@ public static unsafe partial class EspeakPhonemizer
     }
 
     /* Applies Misaki EspeakFallback English (en-us) symbol normalization */
-    private static string ApplyEnglishPostProcessing(string phonemes)
+    internal static string ApplyEnglishPostProcessing(string phonemes)
     {
         string ps = ApplyReplacements(phonemes, s_englishE2m);
         ps = SyllabicRegex().Replace(ps, "ᵊ$1").Replace("\u0329", "");
@@ -342,7 +342,7 @@ public static unsafe partial class EspeakPhonemizer
     }
 
     /* Applies Misaki EspeakG2P symbol normalization for non-English languages */
-    private static string ApplyGenericEspeakPostProcessing(string phonemes)
+    internal static string ApplyGenericEspeakPostProcessing(string phonemes)
     {
         string ps = ApplyReplacements(phonemes, s_genericE2m);
         ps = ps
@@ -365,9 +365,9 @@ public static unsafe partial class EspeakPhonemizer
         return result;
     }
 
-    /* Matches contiguous alphanumeric clauses, whitespace runs, or individual punctuation symbols */
-    [GeneratedRegex(@"(?:[\p{L}\p{N}][\p{L}\p{N}'’]*(?:[^\S\r\n]+[\p{L}\p{N}][\p{L}\p{N}'’]*)*)|\s+|[^\p{L}\p{N}\s]")]
-    private static partial Regex ClauseOrTokenRegex();
+    /* Matches contiguous alphanumeric clauses (including combining marks), whitespace runs, or individual punctuation symbols */
+    [GeneratedRegex(@"(?:[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}'’]*(?:[^\S\r\n]+[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}'’]*)*)|\s+|[^\p{L}\p{N}\p{M}\s]")]
+    internal static partial Regex ClauseOrTokenRegex();
 
     /* Matches a non-whitespace character followed by the combining syllabic mark (U+0329) */
     [GeneratedRegex(@"(\S)\u0329")]
@@ -375,11 +375,11 @@ public static unsafe partial class EspeakPhonemizer
 
     /* Matches Devanagari retroflex flap characters (precomposed or decomposed) */
     [GeneratedRegex(@"[ड़ढ़]|[डढ]़")]
-    private static partial Regex HindiFlapWordRegex();
+    internal static partial Regex HindiFlapWordRegex();
 
     /* Matches eSpeak's internal Hindi flap marker "r." before non-punctuation characters */
     [GeneratedRegex(@"r\.(?=[^\s.,?!;:…])")]
-    private static partial Regex HindiFlapInsideWordRegex();
+    internal static partial Regex HindiFlapInsideWordRegex();
 
     /* Resolves bundled or system libespeak-ng library across platforms */
     private static IntPtr ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)

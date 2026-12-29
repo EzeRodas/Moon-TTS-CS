@@ -75,13 +75,24 @@ public partial class LinuxDeviceEnumerator
     public static List<LinuxSink> ParseWpctlSinks(string output)
     {
         var sinks = new List<LinuxSink>();
-        if (!output.Contains("Sinks:", StringComparison.Ordinal)) return sinks;
+        bool inSinksSection = false;
 
-        string sinksPart = output.Split("Sinks:")[1].Split("Sources:")[0];
-        using var reader = new StringReader(sinksPart);
+        using var reader = new StringReader(output);
         string? line;
         while ((line = reader.ReadLine()) != null)
         {
+            string trimmed = line.TrimStart('│', '├', '└', '─', ' ', '\t').TrimEnd();
+            if (!inSinksSection)
+            {
+                if (trimmed.Equals("Sinks:", StringComparison.Ordinal))
+                    inSinksSection = true;
+                continue;
+            }
+
+            /* Stop when reaching the next WirePlumber section header rather than splitting on substring matches */
+            if (trimmed.EndsWith(':') && !WpctlSinkLineRegex().IsMatch(line))
+                break;
+
             var match = WpctlSinkLineRegex().Match(line);
             if (match.Success)
             {

@@ -2,7 +2,6 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Core.Services;
-using MoonTTS.Domain.ValueObjects;
 
 namespace MoonTTS.CLI.commands;
 
@@ -20,14 +19,6 @@ public static class ListModelsCommand
 
             var activeModel = settingsManager.CurrentAppConfig.ActiveModel;
 
-            if (!activeModel.IsUnselected && !downloadManager.IsModelDownloaded(activeModel))
-            {
-                var config = settingsManager.CurrentAppConfig;
-                config.ActiveModel = ModelId.Unselected;
-                settingsManager.SaveAppConfig(config);
-                activeModel = ModelId.Unselected;
-            }
-            
             var availableModels = downloadManager.GetAvailableModels().ToList();
             if (availableModels.Count == 0)
             {
@@ -41,7 +32,7 @@ public static class ListModelsCommand
             var rows = availableModels.Select(m =>
             {
                 bool isDownloaded = downloadManager.IsModelDownloaded(m.Id);
-                bool isActive = m.Id == activeModel;
+                bool isActive = isDownloaded && m.Id == activeModel;
 
                 return new[]
                 {

@@ -10,5 +10,7 @@ public readonly record struct AudioFormat(int SampleRate, short Channels, short 
 
     /* Calculates playback duration from raw PCM byte count */
     public TimeSpan GetDuration(int pcmByteCount) =>
-        TimeSpan.FromSeconds((double)pcmByteCount / BytesPerSecond);
+        pcmByteCount <= 0 || BytesPerSecond <= 0
+            ? TimeSpan.Zero
+            : TimeSpan.FromSeconds((double)pcmByteCount / BytesPerSecond);
 }

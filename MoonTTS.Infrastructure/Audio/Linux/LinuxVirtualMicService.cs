@@ -46,12 +46,12 @@ public class LinuxVirtualMicService
         if (Exists(runner)) return Result.Success();
         
         /* Creates the null sink */
-        var nullSinkRes = runner.RunCommand("pactl", $"load-module module-null-sink sink_name={SinkName} sink_properties=device.description='\"Moon-TTS\\ Virtual\\ Sink\"'");
+        var nullSinkRes = runner.RunCommand("pactl", $"load-module module-null-sink sink_name={SinkName} sink_properties=device.description=\"Moon-TTS Virtual Sink\"");
         if (nullSinkRes.IsSuccess)
         {
             /* Remaps the sink monitor to appear as an input */
             var remapRes = runner.RunCommand("pactl",
-                $"load-module module-remap-source master={SinkName}.monitor source_name={SourceName} source_properties=device.description='\"Moon-TTS\\ Virtual\\ Microphone\"'");
+                $"load-module module-remap-source master={SinkName}.monitor source_name={SourceName} source_properties=device.description=\"Moon-TTS Virtual Microphone\"");
             return remapRes.IsSuccess
                 ? Result.Success()
                 : Result.Failure($"Failed to remap virtual microphone source: {remapRes.ErrorMessage}");
@@ -59,7 +59,7 @@ public class LinuxVirtualMicService
         
         /* If PulseAudio doesn't work, tries with wpctl */
         var pwRes = runner.RunCommand("pw-cli",
-            $"create-node adapter '{{ factory.name=support.null-audio-sink node.name=\"{SinkName}\" node.description='\"Moon-TTS\\ Virtual\\ Sink\"' media.class=\"Audio/Sink\" object.linger=true }}'");
+            $"create-node adapter {{ factory.name=support.null-audio-sink node.name=\"{SinkName}\" node.description=\"Moon-TTS Virtual Sink\" media.class=\"Audio/Sink\" object.linger=true }}");
         return pwRes.IsSuccess
             ? Result.Success()
             : Result.Failure($"Failed to create virtual sink via pactl and pw-cli: {pwRes.ErrorMessage}");
