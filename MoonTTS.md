@@ -593,7 +593,7 @@ Moon-TTS stores all user configuration, models, and audio artifacts under standa
 ### 3.9 MoonTTS.Tests (`MoonTTS.Tests/`)
 xUnit test project (`net10.0`, non-AOT test runner) verifying domain contracts, dynamic path resolution, utilities, DSP, core services, binary IPC protocols, AOT JSON serialization, persistence, engine discovery, resumable HTTP downloads, Linux audio adapters, CLI commands, localization/ViewModels, and pure C# engine worker logic (compile-linked from `Engines/Kitten`, `Engines/Kokoro`, and `Engines/Mbrola` without native build dependencies) using hand-written in-memory fakes (zero reflection-heavy mocking frameworks).
 * **Running All Tests:** `dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj`
-* All 931 tests pass with zero warnings and zero errors; all 63 previously tracked `KnownBug` defects (71 failing cases) have been resolved and their `[Trait("Category", "KnownBug")]` markers removed.
+* All 1,189 tests pass with zero warnings and zero errors; all 63 previously tracked `KnownBug` defects (71 failing cases) and 6 additional defects surfaced during mutation hardening (`TextSplitter` multi-dot ellipsis slice, `SpeechPipeline.Stop()` re-entrancy, `DictionaryManager` `UpdateEntry` trim & `RebuildRegex` whitespace filter, `EngineVoiceStore.SaveVoices` `.tmp` cleanup, and `ShortcutCombo` `ArgumentNullException` overload) have been resolved.
 
 ---
 

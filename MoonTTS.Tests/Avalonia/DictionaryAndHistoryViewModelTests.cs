@@ -15,11 +15,14 @@ namespace MoonTTS.Tests.Avalonia;
             - _statusMessages
             - _sut
             - DictionarySettingsViewModelTests()
+            - Constructor_InitializesInputFieldsToEmptyStrings()
             - Load_WithRepositoryEntries_PopulatesEntries()
+            - Load_WithNullDictionaryManager_ReturnsCleanly()
             - AddEntryCommand_WithValidTrimmedInputs_AddsRuleClearsInputsAndReloadsEntries()
             - AddEntryCommand_WithBlankOriginalOrSpelling_IgnoresWithoutStatusOrMutation(string original, string spelling)
             - AddEntryCommand_WithDuplicateRule_ReportsErrorViaShowStatusAndPreservesInputs()
             - DeleteEntryCommand_WithExistingId_RemovesRuleAndReloadsEntries()
+            - DeleteEntryCommand_WithNullDictionaryManager_ReturnsCleanly()
         - HistorySettingsViewModelTests (Class)
             - _pathProvider
             - _repo
@@ -38,6 +41,7 @@ namespace MoonTTS.Tests.Avalonia;
             - PlayItemCommand_WhenPipelineReturnsFailure_CallsShowStatus()
             - DeleteItemCommand_WithExistingEntry_RemovesItemDeletesWavAndReloads()
             - ClearAllCommand_WithEntries_ClearsEntriesRepoAndDiskFiles()
+            - NullDependencies_LoadAndCommands_ReturnCleanlyWithoutThrowing(bool hasHistory, bool hasPipeline)
 */
 
 /* Unit tests for DictionarySettingsViewModel loading, validation, conflict status reporting, and deletion */
@@ -64,6 +68,14 @@ public sealed class DictionarySettingsViewModelTests
         _sut = new DictionarySettingsViewModel(_dictManager, msg => _statusMessages.Add(msg));
     }
 
+    /* Verifies constructor initializes both dictionary input fields to empty strings */
+    [Fact]
+    public void Constructor_InitializesInputFieldsToEmptyStrings()
+    {
+        Assert.Equal(string.Empty, _sut.NewDictOriginal);
+        Assert.Equal(string.Empty, _sut.NewDictSpelling);
+    }
+
     /* Verifies Load populates Entries from the underlying DictionaryManager */
     [Fact]
     public void Load_WithRepositoryEntries_PopulatesEntries()
@@ -83,6 +95,22 @@ public sealed class DictionarySettingsViewModelTests
         Assert.Equal("CLI", _sut.Entries[1].Original);
         Assert.Equal("C L I", _sut.Entries[1].Spelling);
         Assert.False(_sut.Entries[1].CaseSensitive);
+    }
+
+    /* Verifies Load returns cleanly without throwing when DictionaryManager is null */
+    [Fact]
+    public void Load_WithNullDictionaryManager_ReturnsCleanly()
+    {
+        // Arrange
+        var statusMessages = new List<string>();
+        var vm = new DictionarySettingsViewModel(dictManager: null, msg => statusMessages.Add(msg));
+
+        // Act
+        vm.Load();
+
+        // Assert
+        Assert.Empty(vm.Entries);
+        Assert.Empty(statusMessages);
     }
 
     /* Verifies AddEntryCommand trims inputs, adds the rule, clears input fields, and reloads Entries */
@@ -172,6 +200,22 @@ public sealed class DictionarySettingsViewModelTests
         Assert.Equal("beta", remaining.Original);
         Assert.Single(_repo.DictionaryEntries);
         Assert.Empty(_statusMessages);
+    }
+
+    /* Verifies DeleteEntryCommand returns cleanly without throwing when DictionaryManager is null */
+    [Fact]
+    public void DeleteEntryCommand_WithNullDictionaryManager_ReturnsCleanly()
+    {
+        // Arrange
+        var statusMessages = new List<string>();
+        var vm = new DictionarySettingsViewModel(dictManager: null, msg => statusMessages.Add(msg));
+
+        // Act
+        vm.DeleteEntryCommand.Execute(Guid.NewGuid());
+
+        // Assert
+        Assert.Empty(vm.Entries);
+        Assert.Empty(statusMessages);
     }
 }
 
@@ -389,5 +433,40 @@ public sealed class HistorySettingsViewModelTests : IDisposable
         Assert.Empty(_repo.HistoryEntries);
         Assert.False(File.Exists(firstWav));
         Assert.False(File.Exists(secondWav));
+    }
+
+    /* Verifies Load, PlayItemCommand, DeleteItemCommand, and ClearAllCommand return cleanly when either or both dependencies are null */
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task NullDependencies_LoadAndCommands_ReturnCleanlyWithoutThrowing(bool hasHistory, bool hasPipeline)
+    {
+        // Arrange
+        var (entry, _) = CreateSeedEntryWithWav("Guard check");
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+        var statusMessages = new List<string>();
+        var vm = new HistorySettingsViewModel(
+            hasHistory ? _historyManager : null,
+            hasPipeline ? _pipeline : null,
+            msg => statusMessages.Add(msg));
+
+        // Act & Assert
+        vm.Load();
+        if (hasHistory)
+            Assert.Single(vm.Entries);
+        else
+            Assert.Empty(vm.Entries);
+
+        await vm.PlayItemCommand.ExecuteAsync(entry.Id);
+        Assert.Empty(_pipeline.PlayedWavPaths);
+        Assert.Empty(statusMessages);
+
+        vm.DeleteItemCommand.Execute(entry.Id);
+        Assert.Empty(vm.Entries);
+
+        vm.ClearAllCommand.Execute(null);
+        Assert.Empty(vm.Entries);
+        Assert.Empty(statusMessages);
     }
 }

@@ -13,11 +13,16 @@ namespace MoonTTS.Tests.Infrastructure;
             - ParseWpctlSinks_WithTreeGlyphsDefaultMarkerAndVolume_ParsesCleanIdsAndDescriptions()
             - ParseWpctlSinks_WhenSinksSectionMissing_ReturnsEmptyList(string input)
             - ParseWpctlSinks_WhenSinkDescriptionContainsSourcesColon_DoesNotTruncateSinkName()
+            - ParseWpctlSinks_WhenSinkDescriptionEndsWithColon_DoesNotTreatAsSectionHeader()
+            - ParseWpctlSinks_WhenSinkDescriptionIsWhitespaceOnly_FallsBackToId()
             - GetSinks_WhenPactlReturnsSinks_UsesPactlWithoutCallingWpctl()
             - GetSinks_WhenPactlFailsOrReturnsEmpty_FallsBackToWpctl(bool pactlSuccess, string pactlOutput)
+            - GetSinks_WhenPactlReturnsNullValue_FallsThroughToWpctl()
+            - GetSinks_WhenWpctlReturnsWhitespaceNullOrEmptySinksSection_ReturnsEmptyList(string? wpctlOutput)
             - GetSinks_WhenBothPactlAndWpctlFail_ReturnsEmptyList()
             - Exists_WhenPactlListsVirtualSinkCaseInsensitively_ReturnsTrueWithoutCallingWpctl(string sinkEntry)
             - Exists_WhenPactlMissesOrFailsAndWpctlContainsSink_ReturnsTrue(bool pactlSuccess, string pactlOutput)
+            - Exists_WhenPactlOrWpctlReturnsNullSuccessValue_ReturnsFalseWithoutThrowing(bool pactlReturnsNull)
             - Exists_WhenAbsentInBothOrBothFail_ReturnsFalse()
             - EnsureCreated_WhenAlreadyExists_ShortCircuitsWithoutLoadingModules()
             - EnsureCreated_WhenAbsentAndPactlSucceeds_LoadsNullSinkAndRemapSource()
@@ -27,12 +32,17 @@ namespace MoonTTS.Tests.Infrastructure;
             - EnsureCreated_CommandArguments_DoNotContainLiteralShellSingleQuotes(bool pactlNullSinkSucceeds)
             - GetAvailableDevices_IncludesDefaultVirtualMicAndDeduplicatedNativeSinks()
             - GetAvailableDevices_WhenVirtualMicCreationFails_OmitsVirtualMicAndReturnsDefaultAndNativeSinks()
+            - GetAvailableDevices_WhenCommandRunnerThrows_ReturnsFailureWithExceptionDetails()
             - OpenSinkSession_NormalizesDefaultSinkIds_OmitsTargetFlag(string? targetSinkId)
             - OpenSinkSession_WithExplicitSinkId_PassesTargetFlag()
             - StartSinkSession_MapsBitDepthToExpectedFormatIdentifiers(short bitDepth, string expectedPaplayFormat, string expectedPwFormat)
+            - StartSinkSession_WhenSampleRateAndChannelsBelowMinimum_ClampsToMinimums()
             - StartSinkSession_WhenPaplayFails_FallsBackToPwPlay()
+            - StartSinkSession_WhenPaplayReturnsNullSession_FallsBackToPwPlay()
+            - StartSinkSession_WhenPwPlayReturnsNullSession_ReturnsFailure()
             - StartSinkSession_WhenBothPaplayAndPwPlayFail_ReturnsCombinedErrorMessage()
             - StartSinkSession_WhenTargetSinkContainsDoubleQuotes_EscapesTargetArgument()
+            - StartSinkSession_WhenTargetSinkContainsBackslash_EscapesBackslashes()
             - FakeLinuxCommandRunner (Nested Class)
             - StubAudioSinkSession (Nested Class)
 */
@@ -165,6 +175,45 @@ public sealed class LinuxAudioAdaptersTests
         Assert.Equal(new LinuxSink("46", "Audio Sources: Analog"), sinks[0]);
     }
 
+    /* Verifies ParseWpctlSinks does not treat a sink entry whose description ends with ':' as a section header */
+    [Fact]
+    public void ParseWpctlSinks_WhenSinkDescriptionEndsWithColon_DoesNotTreatAsSectionHeader()
+    {
+        // Arrange
+        const string output = """
+            Audio
+             ├─ Sinks:
+             │  *   45. Studio Monitor:
+             │      46. Desk Speakers [vol: 0.90]
+             │
+             ├─ Sources:
+             │  *   62. Built-in Microphone [vol: 0.90]
+            """;
+
+        // Act
+        var sinks = LinuxDeviceEnumerator.ParseWpctlSinks(output);
+
+        // Assert
+        Assert.Equal(2, sinks.Count);
+        Assert.Equal(new LinuxSink("45", "Studio Monitor:"), sinks[0]);
+        Assert.Equal(new LinuxSink("46", "Desk Speakers"), sinks[1]);
+    }
+
+    /* Verifies ParseWpctlSinks falls back to the sink ID when the matched description trims to empty */
+    [Fact]
+    public void ParseWpctlSinks_WhenSinkDescriptionIsWhitespaceOnly_FallsBackToId()
+    {
+        // Arrange - two trailing spaces after '.' allow WpctlSinkLineRegex to match group 2 as a single space
+        const string output = "Audio\n ├─ Sinks:\n │  45.  \n ├─ Sources:\n │  *   62. Built-in Microphone [vol: 0.90]";
+
+        // Act
+        var sinks = LinuxDeviceEnumerator.ParseWpctlSinks(output);
+
+        // Assert
+        Assert.Single(sinks);
+        Assert.Equal(new LinuxSink("45", "45"), sinks[0]);
+    }
+
     /* Verifies GetSinks prefers pactl output and avoids invoking wpctl when pactl succeeds */
     [Fact]
     public void GetSinks_WhenPactlReturnsSinks_UsesPactlWithoutCallingWpctl()
@@ -212,6 +261,56 @@ public sealed class LinuxAudioAdaptersTests
         // Assert
         Assert.Single(sinks);
         Assert.Equal(new LinuxSink("42", "Fallback Speaker"), sinks[0]);
+        Assert.Equal(new[] { ("pactl", "list sinks"), ("wpctl", "status") }, runner.CommandCalls);
+    }
+
+    /* Verifies GetSinks falls through to wpctl without throwing when pactl returns a null success value */
+    [Fact]
+    public void GetSinks_WhenPactlReturnsNullValue_FallsThroughToWpctl()
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            RunCommandHandler = (file, _, _) => file switch
+            {
+                "pactl" => Result<string>.Success(null!),
+                "wpctl" => Result<string>.Success("Sinks:\n * 42. Fallback Speaker [vol: 0.75]\nSources:"),
+                _ => Result<string>.Failure("unexpected")
+            }
+        };
+
+        // Act
+        var sinks = LinuxDeviceEnumerator.GetSinks(runner);
+
+        // Assert
+        Assert.Single(sinks);
+        Assert.Equal(new LinuxSink("42", "Fallback Speaker"), sinks[0]);
+        Assert.Equal(new[] { ("pactl", "list sinks"), ("wpctl", "status") }, runner.CommandCalls);
+    }
+
+    /* Verifies GetSinks returns an empty list cleanly when wpctl returns whitespace, null, or an empty Sinks section */
+    [Theory]
+    [InlineData("   ")]
+    [InlineData(null)]
+    [InlineData("Audio\n ├─ Sinks:\n ├─ Sources:\n")]
+    public void GetSinks_WhenWpctlReturnsWhitespaceNullOrEmptySinksSection_ReturnsEmptyList(string? wpctlOutput)
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            RunCommandHandler = (file, _, _) => file switch
+            {
+                "pactl" => Result<string>.Failure("pactl missing"),
+                "wpctl" => Result<string>.Success(wpctlOutput!),
+                _ => Result<string>.Failure("unexpected")
+            }
+        };
+
+        // Act
+        var sinks = LinuxDeviceEnumerator.GetSinks(runner);
+
+        // Assert
+        Assert.Empty(sinks);
         Assert.Equal(new[] { ("pactl", "list sinks"), ("wpctl", "status") }, runner.CommandCalls);
     }
 
@@ -280,6 +379,33 @@ public sealed class LinuxAudioAdaptersTests
 
         // Assert
         Assert.True(exists);
+        Assert.Equal(new[] { ("pactl", "list sinks short"), ("wpctl", "status") }, runner.CommandCalls);
+    }
+
+    /* Verifies Exists returns false without throwing when pactl or wpctl returns a null success value */
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Exists_WhenPactlOrWpctlReturnsNullSuccessValue_ReturnsFalseWithoutThrowing(bool pactlReturnsNull)
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            RunCommandHandler = (file, _, _) => file switch
+            {
+                "pactl" => pactlReturnsNull
+                    ? Result<string>.Success(null!)
+                    : Result<string>.Failure("pactl unavailable"),
+                "wpctl" => Result<string>.Success(null!),
+                _ => Result<string>.Failure("unexpected")
+            }
+        };
+
+        // Act
+        bool exists = LinuxVirtualMicService.Exists(runner);
+
+        // Assert
+        Assert.False(exists);
         Assert.Equal(new[] { ("pactl", "list sinks short"), ("wpctl", "status") }, runner.CommandCalls);
     }
 
@@ -545,6 +671,27 @@ public sealed class LinuxAudioAdaptersTests
         Assert.Equal("USB DAC", result.Value[1].DeviceName);
     }
 
+    /* Verifies GetAvailableDevices catches unexpected command runner exceptions and returns a descriptive failure */
+    [Fact]
+    public void GetAvailableDevices_WhenCommandRunnerThrows_ReturnsFailureWithExceptionDetails()
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            RunCommandHandler = (_, _, _) => throw new InvalidOperationException("runner crashed")
+        };
+        var streamer = new LinuxAudioStreamer(runner);
+
+        // Act
+        var result = streamer.GetAvailableDevices();
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("Failed to retrieve audio devices:", result.ErrorMessage);
+        Assert.Contains("runner crashed", result.ErrorMessage);
+        Assert.IsType<InvalidOperationException>(result.Exception);
+    }
+
     /* Verifies null, empty, whitespace, and "-1" sink IDs omit target flags for paplay and pw-play */
     [Theory]
     [InlineData(null)]
@@ -627,6 +774,30 @@ public sealed class LinuxAudioAdaptersTests
         Assert.Contains($"--format {expectedPwFormat}", runner.StreamingCalls[1].Arguments);
     }
 
+    /* Verifies StartSinkSession clamps sample rates below 8000 Hz and channel counts below 1 to safe minimums */
+    [Fact]
+    public void StartSinkSession_WhenSampleRateAndChannelsBelowMinimum_ClampsToMinimums()
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            StartStreamingSessionHandler = (file, _) => file == "paplay"
+                ? Result<IAudioSinkSession>.Failure("force fallback")
+                : Result<IAudioSinkSession>.Success(new StubAudioSinkSession())
+        };
+
+        // Act
+        var result = LinuxAudioStreamer.StartSinkSession(null, new AudioFormat(1000, 0, 16), runner);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, runner.StreamingCalls.Count);
+        Assert.Contains("--rate=8000", runner.StreamingCalls[0].Arguments);
+        Assert.Contains("--channels=1", runner.StreamingCalls[0].Arguments);
+        Assert.Contains("--rate 8000", runner.StreamingCalls[1].Arguments);
+        Assert.Contains("--channels 1", runner.StreamingCalls[1].Arguments);
+    }
+
     /* Verifies StartSinkSession falls back to pw-play and returns its session when paplay fails */
     [Fact]
     public void StartSinkSession_WhenPaplayFails_FallsBackToPwPlay()
@@ -646,6 +817,54 @@ public sealed class LinuxAudioAdaptersTests
         // Assert
         Assert.True(result.IsSuccess);
         Assert.Same(pwSession, result.Value);
+        Assert.Equal(2, runner.StreamingCalls.Count);
+        Assert.Equal("paplay", runner.StreamingCalls[0].FileName);
+        Assert.Equal("pw-play", runner.StreamingCalls[1].FileName);
+    }
+
+    /* Verifies StartSinkSession falls back to pw-play when paplay succeeds with a null session value */
+    [Fact]
+    public void StartSinkSession_WhenPaplayReturnsNullSession_FallsBackToPwPlay()
+    {
+        // Arrange
+        var pwSession = new StubAudioSinkSession();
+        var runner = new FakeLinuxCommandRunner
+        {
+            StartStreamingSessionHandler = (file, _) => file == "paplay"
+                ? Result<IAudioSinkSession>.Success(null!)
+                : Result<IAudioSinkSession>.Success(pwSession)
+        };
+
+        // Act
+        var result = LinuxAudioStreamer.StartSinkSession("target.sink", new AudioFormat(24000, 1, 16), runner);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Same(pwSession, result.Value);
+        Assert.Equal(2, runner.StreamingCalls.Count);
+        Assert.Equal("paplay", runner.StreamingCalls[0].FileName);
+        Assert.Equal("pw-play", runner.StreamingCalls[1].FileName);
+    }
+
+    /* Verifies StartSinkSession returns failure when pw-play succeeds with a null session value */
+    [Fact]
+    public void StartSinkSession_WhenPwPlayReturnsNullSession_ReturnsFailure()
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            StartStreamingSessionHandler = (file, _) => file == "paplay"
+                ? Result<IAudioSinkSession>.Failure("paplay unavailable")
+                : Result<IAudioSinkSession>.Success(null!)
+        };
+
+        // Act
+        var result = LinuxAudioStreamer.StartSinkSession(null, new AudioFormat(24000, 1, 16), runner);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("Failed to start audio playback", result.ErrorMessage);
+        Assert.Contains("paplay: paplay unavailable", result.ErrorMessage);
         Assert.Equal(2, runner.StreamingCalls.Count);
         Assert.Equal("paplay", runner.StreamingCalls[0].FileName);
         Assert.Equal("pw-play", runner.StreamingCalls[1].FileName);
@@ -689,6 +908,31 @@ public sealed class LinuxAudioAdaptersTests
         Assert.Single(runner.StreamingCalls);
         Assert.Equal("paplay", runner.StreamingCalls[0].FileName);
         Assert.DoesNotContain("-d \"bad\"sink\"", runner.StreamingCalls[0].Arguments);
+        Assert.Contains("-d \"bad\\\"sink\" /dev/stdin", runner.StreamingCalls[0].Arguments);
+    }
+
+    /* Verifies StartSinkSession escapes backslashes when interpolating targetSink into paplay and pw-play arguments */
+    [Fact]
+    public void StartSinkSession_WhenTargetSinkContainsBackslash_EscapesBackslashes()
+    {
+        // Arrange
+        var runner = new FakeLinuxCommandRunner
+        {
+            StartStreamingSessionHandler = (file, _) => file == "paplay"
+                ? Result<IAudioSinkSession>.Failure("force fallback")
+                : Result<IAudioSinkSession>.Success(new StubAudioSinkSession())
+        };
+
+        // Act
+        var result = LinuxAudioStreamer.StartSinkSession("bad\\sink", new AudioFormat(16000, 1, 16), runner);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, runner.StreamingCalls.Count);
+        Assert.Equal("paplay", runner.StreamingCalls[0].FileName);
+        Assert.Contains("-d \"bad\\\\sink\" /dev/stdin", runner.StreamingCalls[0].Arguments);
+        Assert.Equal("pw-play", runner.StreamingCalls[1].FileName);
+        Assert.Contains("--target \"bad\\\\sink\" -", runner.StreamingCalls[1].Arguments);
     }
 
     /* Fake ILinuxCommandRunner capturing all CLI and streaming invocations */

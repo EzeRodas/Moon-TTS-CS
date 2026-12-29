@@ -65,6 +65,15 @@ public class EngineVoiceStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            try
+            {
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
+            }
+            catch
+            {
+                /* Ignore cleanup errors */
+            }
             return Result.Failure($"Failed to write '{path}': {ex.Message}", ex);
         }
     }

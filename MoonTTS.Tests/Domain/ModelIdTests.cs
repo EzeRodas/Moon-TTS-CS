@@ -107,6 +107,7 @@ public sealed class ModelIdTests
         // Assert
         ArgumentException ex = Assert.Throws<ArgumentException>(act);
         Assert.Equal("engineId", ex.ParamName);
+        Assert.Equal($"Invalid engine id '{engineId}'. (Parameter 'engineId')", ex.Message);
     }
 
     /* Verifies null, empty, or whitespace modelName throws ArgumentException */
@@ -125,6 +126,7 @@ public sealed class ModelIdTests
         // Assert
         ArgumentException ex = Assert.Throws<ArgumentException>(act);
         Assert.Equal("modelName", ex.ParamName);
+        Assert.Equal("Model name cannot be empty. (Parameter 'modelName')", ex.Message);
     }
 
     /* Verifies TryParse parses standard and nested-slash model identifiers */
@@ -173,7 +175,9 @@ public sealed class ModelIdTests
     /* Verifies TryParse rejects malformed inputs and outputs Unselected */
     [Theory]
     [InlineData("/model")]
+    [InlineData("/v1")]
     [InlineData("engine/")]
+    [InlineData("kokoro/")]
     [InlineData("noslash")]
     [InlineData("  /model")]
     [InlineData("engine/  ")]

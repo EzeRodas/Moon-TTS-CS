@@ -16,24 +16,34 @@ namespace MoonTTS.Tests.CLI;
 /* File Structure:
         - CliCommandsTests (Class)
             - Dispose() : void
+            - EnableMonitorOutputCommand_Build_ConfiguresExpectedNameAndDescription()
             - EnableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackTrueAndReturnsZero()
             - EnableMonitorOutputCommand_WhenInvoked_OutputsEnabledMessage()
             - DisableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackFalseAndReturnsZero()
             - DisableMonitorOutputCommand_Description_DescribesDisablingMonitorOutput()
+            - SetModelCommand_Build_ConfiguresExpectedMetadata()
             - SetModelCommand_WithUnknownModel_ReturnsOne()
             - SetModelCommand_WithUndownloadedModel_ReturnsOne()
             - SetModelCommand_WithDownloadedModel_SwitchesModelAndReturnsZero()
             - SetModelCommand_WhenSwitchFails_ReturnsOne()
+            - DeleteModelCommand_Build_ConfiguresExpectedMetadata()
             - DeleteModelCommand_WithUnknownModel_ReturnsOne()
             - DeleteModelCommand_WhenModelNotDownloaded_ReturnsZero()
             - DeleteModelCommand_WithSkipFlagOnDownloadedModel_DeletesFilesAndReturnsZero()
             - DeleteModelCommand_WithSkipFlagOnActiveModel_UnselectsModelBeforeDeleting()
+            - DeleteModelCommand_WithActiveModelAndDeclinedConfirmation_CancelsWithoutSwitchingOrDeleting()
+            - DeleteModelCommand_WithActiveModelAndAcceptedConfirmation_UnselectsAndDeletes()
+            - DeleteModelCommand_WithNonActiveModelAndDeclinedConfirmation_CancelsWithoutDeleting()
+            - DeleteModelCommand_WithNonActiveModelAndAcceptedConfirmation_DeletesFiles()
+            - DeleteModelCommand_WhenDeleteModelFails_ReturnsOneAndPrintsErrorMessage()
             - DeleteModelCommand_WhenSwitchModelToUnselectedFails_AbortsDeletionWithoutDeletingFiles()
+            - DownloadModelCommand_Build_ConfiguresExpectedMetadata()
             - DownloadModelCommand_WithUnknownModel_ReturnsOne()
             - DownloadModelCommand_WhenAlreadyDownloaded_ReturnsZeroWithoutCallingDownloader()
             - DownloadModelCommand_WhenFreshDownloadSucceeds_CallsDownloaderAndReturnsZero()
             - DownloadModelCommand_WhenDownloadFails_ReturnsOne()
             - DownloadModelCommand_WhenProgressReports50Percent_DoesNotRender100PercentPrematurely()
+            - ListModelsCommand_Build_ConfiguresExpectedNameAndDescription()
             - ListModelsCommand_WhenNoEnginesInstalled_PrintsWarningAndReturnsZero()
             - ListModelsCommand_WithAvailableModels_PrintsTableAndReturnsZero()
             - ListModelsCommand_WhenActiveModelNotDownloaded_DoesNotMutatePersistedConfig()
@@ -41,6 +51,8 @@ namespace MoonTTS.Tests.CLI;
             - DaemonStatusCommand_Build_ConfiguresExpectedNameAndDescription()
             - BuildServices(ITtsEngineProvider? engineProviderOverride) : ServiceProvider
             - InvokeAndCaptureOutputAsync(Command command, params string[] args) : Task<(int ExitCode, string Output)>
+            - InvokeWithInputAsync(Command command, string stdinInput, params string[] args) : Task<(int ExitCode, string Output)>
+            - ParseTableRow(string output, string modelKey) : string[]
             - CreateModel(string engineId, string modelName, int? size, int? ramUsage, string? cpuUsage, params string[] fileNames) : ModelMetadata
             - CreateModelFile(ModelId modelId, string fileName, string content) : string
             - FailingSwitchTtsEngineProvider (Nested Class)
@@ -89,12 +101,29 @@ public sealed class CliCommandsTests : IDisposable
     /* Cleans up the isolated temp root directory */
     public void Dispose() => _pathProvider.Dispose();
 
-    /* Verifies EnableMonitorOutputCommand enables monitor playback and returns exit code 0 */
+    /* Verifies EnableMonitorOutputCommand configures the expected command name and description */
+    [Fact]
+    public void EnableMonitorOutputCommand_Build_ConfiguresExpectedNameAndDescription()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+
+        // Act
+        Command command = EnableMonitorOutputCommand.Build(services);
+
+        // Assert
+        Assert.Equal("enable", command.Name);
+        Assert.Equal("Enables the monitor audio output.", command.Description);
+    }
+
+    /* Verifies EnableMonitorOutputCommand enables monitor playback, persists config, and returns exit code 0 */
     [Fact]
     public async Task EnableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackTrueAndReturnsZero()
     {
         // Arrange
         _repo.AppConfig.EnableMonitorPlayback = false;
+        int appConfigChangedCount = 0;
+        _repo.AppConfigChanged += () => appConfigChangedCount++;
         using ServiceProvider services = BuildServices();
         Command command = EnableMonitorOutputCommand.Build(services);
 
@@ -104,6 +133,7 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(0, exitCode);
         Assert.True(_repo.AppConfig.EnableMonitorPlayback);
+        Assert.Equal(1, appConfigChangedCount);
     }
 
     /* Verifies EnableMonitorOutputCommand outputs a message confirming monitor audio output was enabled */
@@ -123,12 +153,14 @@ public sealed class CliCommandsTests : IDisposable
         Assert.DoesNotContain("disabled", output, StringComparison.OrdinalIgnoreCase);
     }
 
-    /* Verifies DisableMonitorOutputCommand disables monitor playback and returns exit code 0 */
+    /* Verifies DisableMonitorOutputCommand disables monitor playback, persists config, and returns exit code 0 */
     [Fact]
     public async Task DisableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackFalseAndReturnsZero()
     {
         // Arrange
         _repo.AppConfig.EnableMonitorPlayback = true;
+        int appConfigChangedCount = 0;
+        _repo.AppConfigChanged += () => appConfigChangedCount++;
         using ServiceProvider services = BuildServices();
         Command command = DisableMonitorOutputCommand.Build(services);
 
@@ -138,6 +170,7 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(0, exitCode);
         Assert.False(_repo.AppConfig.EnableMonitorPlayback);
+        Assert.Equal(1, appConfigChangedCount);
         Assert.Contains("disabled", output, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -156,12 +189,31 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("Disables", command.Description, StringComparison.Ordinal);
     }
 
-    /* Verifies SetModelCommand returns exit code 1 when the requested model does not exist in the registry */
+    /* Verifies SetModelCommand configures the expected command name, description, and model argument */
+    [Fact]
+    public void SetModelCommand_Build_ConfiguresExpectedMetadata()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+
+        // Act
+        Command command = SetModelCommand.Build(services);
+
+        // Assert
+        Assert.Equal("set", command.Name);
+        Assert.Equal("Sets the active TTS model.", command.Description);
+        Argument modelArg = Assert.Single(command.Arguments);
+        Assert.Equal("model", modelArg.Name);
+        Assert.Equal("The name of the model to activate.", modelArg.Description);
+    }
+
+    /* Verifies SetModelCommand returns exit code 1 and lists available models when the requested model does not exist */
     [Fact]
     public async Task SetModelCommand_WithUnknownModel_ReturnsOne()
     {
         // Arrange
         _registry.Models.Add(CreateModel("kokoro", "voice-a", fileNames: "a.bin"));
+        _registry.Models.Add(CreateModel("piper", "voice-b", fileNames: "b.onnx"));
         using ServiceProvider services = BuildServices();
         Command command = SetModelCommand.Build(services);
 
@@ -171,10 +223,11 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(1, exitCode);
         Assert.Contains("Unknown model", output, StringComparison.Ordinal);
+        Assert.Contains("Available models: kokoro/voice-a, piper/voice-b", output, StringComparison.Ordinal);
         Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
     }
 
-    /* Verifies SetModelCommand returns exit code 1 when the model exists in the registry but is not downloaded */
+    /* Verifies SetModelCommand returns exit code 1 and prints download instructions when the model is not downloaded */
     [Fact]
     public async Task SetModelCommand_WithUndownloadedModel_ReturnsOne()
     {
@@ -190,6 +243,7 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(1, exitCode);
         Assert.Contains("not installed", output, StringComparison.Ordinal);
+        Assert.Contains("Download it first with: mtts model download kokoro/voice-a", output, StringComparison.Ordinal);
         Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
     }
 
@@ -232,11 +286,35 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("Engine initialization failed.", output, StringComparison.Ordinal);
     }
 
-    /* Verifies DeleteModelCommand returns exit code 1 when the specified model is not registered */
+    /* Verifies DeleteModelCommand configures the expected command name, descriptions, argument, and skip option */
+    [Fact]
+    public void DeleteModelCommand_Build_ConfiguresExpectedMetadata()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+
+        // Act
+        Command command = DeleteModelCommand.Build(services);
+
+        // Assert
+        Assert.Equal("delete", command.Name);
+        Assert.Equal("Deletes the selected model files.", command.Description);
+        Argument modelArg = Assert.Single(command.Arguments);
+        Assert.Equal("model", modelArg.Name);
+        Assert.Equal("The name of the model to delete.", modelArg.Description);
+        Option skipOpt = Assert.Single(command.Options);
+        Assert.Equal("-s", skipOpt.Name);
+        Assert.Contains("--skip", skipOpt.Aliases);
+        Assert.Equal("Skip confirmation prompt.", skipOpt.Description);
+    }
+
+    /* Verifies DeleteModelCommand returns exit code 1 and lists supported models when the specified model is not registered */
     [Fact]
     public async Task DeleteModelCommand_WithUnknownModel_ReturnsOne()
     {
         // Arrange
+        _registry.Models.Add(CreateModel("kokoro", "voice-a", fileNames: "a.bin"));
+        _registry.Models.Add(CreateModel("piper", "voice-b", fileNames: "b.onnx"));
         using ServiceProvider services = BuildServices();
         Command command = DeleteModelCommand.Build(services);
 
@@ -246,6 +324,7 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(1, exitCode);
         Assert.Contains("Unknown model", output, StringComparison.Ordinal);
+        Assert.Contains("Supported models: kokoro/voice-a, piper/voice-b", output, StringComparison.Ordinal);
     }
 
     /* Verifies DeleteModelCommand warns and returns exit code 0 when the model has not been downloaded */
@@ -295,7 +374,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("Successfully deleted", output, StringComparison.Ordinal);
     }
 
-    /* Verifies DeleteModelCommand with --skip switches the active model to Unselected before deleting its files */
+    /* Verifies DeleteModelCommand with --skip warns and switches the active model to Unselected before deleting its files */
     [Fact]
     public async Task DeleteModelCommand_WithSkipFlagOnActiveModel_UnselectsModelBeforeDeleting()
     {
@@ -313,14 +392,148 @@ public sealed class CliCommandsTests : IDisposable
         Command command = DeleteModelCommand.Build(services);
 
         // Act
-        (int exitCode, _) = await InvokeAndCaptureOutputAsync(command, "kokoro/voice-a", "--skip");
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command, "kokoro/voice-a", "--skip");
 
         // Assert
         Assert.Equal(0, exitCode);
+        Assert.Contains("Warning: 'kokoro/voice-a' is currently the active model.", output, StringComparison.Ordinal);
         Assert.True(fileExistedDuringSwitch);
         Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
         Assert.False(File.Exists(modelFilePath));
         Assert.False(_downloadManager.IsModelDownloaded(model.Id));
+    }
+
+    /* Verifies DeleteModelCommand cancels without switching or deleting when declining the active model prompt */
+    [Fact]
+    public async Task DeleteModelCommand_WithActiveModelAndDeclinedConfirmation_CancelsWithoutSwitchingOrDeleting()
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "voice-a", fileNames: "model.onnx");
+        _registry.Models.Add(model);
+        string modelFilePath = CreateModelFile(model.Id, "model.onnx");
+        _repo.AppConfig.ActiveModel = model.Id;
+        _engineProvider.CurrentModel = model.Id;
+
+        using ServiceProvider services = BuildServices();
+        Command command = DeleteModelCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeWithInputAsync(command, "n\n", "kokoro/voice-a");
+
+        // Assert
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Warning: 'kokoro/voice-a' is currently the active model.", output, StringComparison.Ordinal);
+        Assert.Contains("Deleting it will set active model to Unselected. Proceed?", output, StringComparison.Ordinal);
+        Assert.Contains("Deletion cancelled.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Successfully deleted", output, StringComparison.Ordinal);
+        Assert.Equal(model.Id, _engineProvider.CurrentModel);
+        Assert.True(File.Exists(modelFilePath));
+    }
+
+    /* Verifies DeleteModelCommand unselects and deletes the active model when confirming interactively */
+    [Fact]
+    public async Task DeleteModelCommand_WithActiveModelAndAcceptedConfirmation_UnselectsAndDeletes()
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "voice-a", fileNames: "model.onnx");
+        _registry.Models.Add(model);
+        string modelFilePath = CreateModelFile(model.Id, "model.onnx");
+        _repo.AppConfig.ActiveModel = model.Id;
+        _engineProvider.CurrentModel = model.Id;
+
+        using ServiceProvider services = BuildServices();
+        Command command = DeleteModelCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeWithInputAsync(command, "y\n", "kokoro/voice-a");
+
+        // Assert
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Warning: 'kokoro/voice-a' is currently the active model.", output, StringComparison.Ordinal);
+        Assert.Contains("Deleting it will set active model to Unselected. Proceed?", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Deletion cancelled.", output, StringComparison.Ordinal);
+        Assert.Contains("Successfully deleted model: kokoro/voice-a", output, StringComparison.Ordinal);
+        Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
+        Assert.False(File.Exists(modelFilePath));
+    }
+
+    /* Verifies DeleteModelCommand cancels without deleting when declining the non-active model prompt */
+    [Fact]
+    public async Task DeleteModelCommand_WithNonActiveModelAndDeclinedConfirmation_CancelsWithoutDeleting()
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "voice-a", fileNames: "model.onnx");
+        _registry.Models.Add(model);
+        string modelFilePath = CreateModelFile(model.Id, "model.onnx");
+
+        var otherModel = new ModelId("kokoro", "voice-b");
+        _repo.AppConfig.ActiveModel = otherModel;
+        _engineProvider.CurrentModel = otherModel;
+
+        using ServiceProvider services = BuildServices();
+        Command command = DeleteModelCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeWithInputAsync(command, "n\n", "kokoro/voice-a");
+
+        // Assert
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Are you sure you want to delete model 'kokoro/voice-a'?", output, StringComparison.Ordinal);
+        Assert.Contains("Deletion cancelled.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Successfully deleted", output, StringComparison.Ordinal);
+        Assert.True(File.Exists(modelFilePath));
+    }
+
+    /* Verifies DeleteModelCommand deletes a non-active model when confirming interactively */
+    [Fact]
+    public async Task DeleteModelCommand_WithNonActiveModelAndAcceptedConfirmation_DeletesFiles()
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "voice-a", fileNames: "model.onnx");
+        _registry.Models.Add(model);
+        string modelFilePath = CreateModelFile(model.Id, "model.onnx");
+
+        var otherModel = new ModelId("kokoro", "voice-b");
+        _repo.AppConfig.ActiveModel = otherModel;
+        _engineProvider.CurrentModel = otherModel;
+
+        using ServiceProvider services = BuildServices();
+        Command command = DeleteModelCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeWithInputAsync(command, "y\n", "kokoro/voice-a");
+
+        // Assert
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Are you sure you want to delete model 'kokoro/voice-a'?", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Deletion cancelled.", output, StringComparison.Ordinal);
+        Assert.Contains("Successfully deleted model: kokoro/voice-a", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(modelFilePath));
+        Assert.Equal(otherModel, _engineProvider.CurrentModel);
+    }
+
+    /* Verifies DeleteModelCommand returns exit code 1 and prints the failure message when DeleteModel fails */
+    [Fact]
+    public async Task DeleteModelCommand_WhenDeleteModelFails_ReturnsOneAndPrintsErrorMessage()
+    {
+        // Arrange: two downloaded models sharing the same file cause DeleteModel to skip deletion and fail
+        ModelMetadata modelA = CreateModel("kokoro", "voice-a", fileNames: "shared.bin");
+        ModelMetadata modelB = CreateModel("kokoro", "voice-b", fileNames: "shared.bin");
+        _registry.Models.Add(modelA);
+        _registry.Models.Add(modelB);
+        string sharedPath = CreateModelFile(modelA.Id, "shared.bin");
+
+        using ServiceProvider services = BuildServices();
+        Command command = DeleteModelCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command, "kokoro/voice-a", "--skip");
+
+        // Assert
+        Assert.Equal(1, exitCode);
+        Assert.Contains("Failed to delete model files: No files found for model 'kokoro/voice-a'.", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Successfully deleted", output, StringComparison.Ordinal);
+        Assert.True(File.Exists(sharedPath));
     }
 
     /* Verifies DeleteModelCommand aborts deletion without removing files when switching the active model to Unselected fails */
@@ -348,11 +561,31 @@ public sealed class CliCommandsTests : IDisposable
         Assert.DoesNotContain("Successfully deleted", output, StringComparison.Ordinal);
     }
 
-    /* Verifies DownloadModelCommand returns exit code 1 for an unknown model without calling the downloader */
+    /* Verifies DownloadModelCommand configures the expected command name, description, and model argument */
+    [Fact]
+    public void DownloadModelCommand_Build_ConfiguresExpectedMetadata()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+
+        // Act
+        Command command = DownloadModelCommand.Build(services);
+
+        // Assert
+        Assert.Equal("download", command.Name);
+        Assert.Equal("Downloads the selected model files.", command.Description);
+        Argument modelArg = Assert.Single(command.Arguments);
+        Assert.Equal("model", modelArg.Name);
+        Assert.Equal("The name of the model to download.", modelArg.Description);
+    }
+
+    /* Verifies DownloadModelCommand returns exit code 1 and lists supported models without calling the downloader */
     [Fact]
     public async Task DownloadModelCommand_WithUnknownModel_ReturnsOne()
     {
         // Arrange
+        _registry.Models.Add(CreateModel("kokoro", "voice-a", fileNames: "a.bin"));
+        _registry.Models.Add(CreateModel("piper", "voice-b", fileNames: "b.onnx"));
         using ServiceProvider services = BuildServices();
         Command command = DownloadModelCommand.Build(services);
 
@@ -363,6 +596,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Equal(1, exitCode);
         Assert.Equal(0, _downloader.CallCount);
         Assert.Contains("Unknown model", output, StringComparison.Ordinal);
+        Assert.Contains("Supported models: kokoro/voice-a, piper/voice-b", output, StringComparison.Ordinal);
     }
 
     /* Verifies DownloadModelCommand returns exit code 0 without calling the downloader when already downloaded */
@@ -385,7 +619,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("already downloaded", output, StringComparison.Ordinal);
     }
 
-    /* Verifies DownloadModelCommand invokes the downloader and returns exit code 0 for a fresh download */
+    /* Verifies DownloadModelCommand prints info text, invokes the downloader, and returns exit code 0 for a fresh download */
     [Fact]
     public async Task DownloadModelCommand_WhenFreshDownloadSucceeds_CallsDownloaderAndReturnsZero()
     {
@@ -402,6 +636,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.Equal(1, _downloader.CallCount);
         Assert.Same(model, _downloader.LastModel);
+        Assert.Contains("Downloading model files for 'kokoro/voice-a'...", output, StringComparison.Ordinal);
         Assert.Contains("Successfully downloaded", output, StringComparison.Ordinal);
     }
 
@@ -450,6 +685,7 @@ public sealed class CliCommandsTests : IDisposable
 
             // Assert
             Assert.Equal(0, exitCode);
+            Assert.Contains("Downloading kokoro/voice-a [", output, StringComparison.Ordinal);
             Assert.Contains(" 50%", output, StringComparison.Ordinal);
             Assert.DoesNotContain("100%", output, StringComparison.Ordinal);
         }
@@ -459,7 +695,22 @@ public sealed class CliCommandsTests : IDisposable
         }
     }
 
-    /* Verifies ListModelsCommand prints a warning and returns exit code 0 when no engines are installed */
+    /* Verifies ListModelsCommand configures the expected command name and description */
+    [Fact]
+    public void ListModelsCommand_Build_ConfiguresExpectedNameAndDescription()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+
+        // Act
+        Command command = ListModelsCommand.Build(services);
+
+        // Assert
+        Assert.Equal("list", command.Name);
+        Assert.Equal("Lists all supported models and download status.", command.Description);
+    }
+
+    /* Verifies ListModelsCommand prints a warning with engine install hint and returns exit code 0 when no engines are installed */
     [Fact]
     public async Task ListModelsCommand_WhenNoEnginesInstalled_PrintsWarningAndReturnsZero()
     {
@@ -473,18 +724,25 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(0, exitCode);
         Assert.Contains("No engines are installed.", output, StringComparison.Ordinal);
+        Assert.Contains(
+            "Install an engine by placing its folder (with an engine.json) in the Moon-TTS engines folder.",
+            output,
+            StringComparison.Ordinal);
     }
 
-    /* Verifies ListModelsCommand renders the models table with download and active status and returns exit code 0 */
+    /* Verifies ListModelsCommand renders headers, resource stats, fallbacks, download status, and active status accurately */
     [Fact]
     public async Task ListModelsCommand_WithAvailableModels_PrintsTableAndReturnsZero()
     {
         // Arrange
-        ModelMetadata activeModel = CreateModel("kokoro", "voice-a", size: 80, ramUsage: 200, cpuUsage: "Low", "a.bin");
-        ModelMetadata otherModel = CreateModel("piper", "voice-b", size: 50, ramUsage: 120, cpuUsage: "Medium", "b.onnx");
+        ModelMetadata activeModel = CreateModel("kokoro", "voice-a", size: 120, ramUsage: 256, cpuUsage: "Low", "a.bin");
+        ModelMetadata missingStatsModel = CreateModel("piper", "voice-b", size: null, ramUsage: null, cpuUsage: "   ", "b.onnx");
+        ModelMetadata downloadedInactiveModel = CreateModel("espeak", "voice-c", size: 50, ramUsage: 64, cpuUsage: "Medium", "c.bin");
         _registry.Models.Add(activeModel);
-        _registry.Models.Add(otherModel);
+        _registry.Models.Add(missingStatsModel);
+        _registry.Models.Add(downloadedInactiveModel);
         CreateModelFile(activeModel.Id, "a.bin");
+        CreateModelFile(downloadedInactiveModel.Id, "c.bin");
         _repo.AppConfig.ActiveModel = activeModel.Id;
 
         using ServiceProvider services = BuildServices();
@@ -496,14 +754,26 @@ public sealed class CliCommandsTests : IDisposable
         // Assert
         Assert.Equal(0, exitCode);
         Assert.Contains("Supported TTS Models", output, StringComparison.Ordinal);
-        Assert.Contains("kokoro/voice-a", output, StringComparison.Ordinal);
-        Assert.Contains("piper/voice-b", output, StringComparison.Ordinal);
-        Assert.Contains("Yes", output, StringComparison.Ordinal);
-        Assert.Contains("No", output, StringComparison.Ordinal);
-        Assert.Contains("ACTIVE", output, StringComparison.Ordinal);
+        Assert.Contains("Model Key", output, StringComparison.Ordinal);
+        Assert.Contains("Display Name", output, StringComparison.Ordinal);
+        Assert.Contains("Size", output, StringComparison.Ordinal);
+        Assert.Contains("RAM", output, StringComparison.Ordinal);
+        Assert.Contains("CPU", output, StringComparison.Ordinal);
+        Assert.Contains("Downloaded", output, StringComparison.Ordinal);
+        Assert.Contains("Status", output, StringComparison.Ordinal);
+
+        Assert.Equal(
+            new[] { "kokoro/voice-a", "kokoro:voice-a", "120 MB", "256 MB", "Low", "Yes", "ACTIVE" },
+            ParseTableRow(output, "kokoro/voice-a"));
+        Assert.Equal(
+            new[] { "piper/voice-b", "piper:voice-b", "-", "-", "-", "No", "-" },
+            ParseTableRow(output, "piper/voice-b"));
+        Assert.Equal(
+            new[] { "espeak/voice-c", "espeak:voice-c", "50 MB", "64 MB", "Medium", "Yes", "-" },
+            ParseTableRow(output, "espeak/voice-c"));
     }
 
-    /* Verifies ListModelsCommand remains read-only and does not mutate or persist AppConfig when the active model is missing */
+    /* Verifies ListModelsCommand remains read-only and does not mark an undownloaded active model as ACTIVE */
     [Fact]
     public async Task ListModelsCommand_WhenActiveModelNotDownloaded_DoesNotMutatePersistedConfig()
     {
@@ -519,12 +789,16 @@ public sealed class CliCommandsTests : IDisposable
         Command command = ListModelsCommand.Build(services);
 
         // Act
-        (int exitCode, _) = await InvokeAndCaptureOutputAsync(command);
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command);
 
         // Assert
         Assert.Equal(0, exitCode);
         Assert.Equal(model.Id, _repo.AppConfig.ActiveModel);
         Assert.Equal(0, appConfigChangedCount);
+        Assert.DoesNotContain("ACTIVE", output, StringComparison.Ordinal);
+        Assert.Equal(
+            new[] { "kokoro/voice-a", "kokoro:voice-a", "-", "-", "-", "No", "-" },
+            ParseTableRow(output, "kokoro/voice-a"));
     }
 
     /* Verifies PlayCommand.Build configures the play command with its expected text argument and options */
@@ -598,6 +872,49 @@ public sealed class CliCommandsTests : IDisposable
         {
             Console.SetOut(originalOut);
         }
+    }
+
+    /* Executes a System.CommandLine command with redirected Console.In and Console.Out, restoring both unconditionally */
+    private static async Task<(int ExitCode, string Output)> InvokeWithInputAsync(Command command, string stdinInput, params string[] args)
+    {
+        TextReader originalIn = Console.In;
+        using var reader = new StringReader(stdinInput);
+        Console.SetIn(reader);
+        try
+        {
+            return await InvokeAndCaptureOutputAsync(command, args);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+        }
+    }
+
+    /* Parses the trimmed cell values for a specific row from Terminal.Table output using its dashed divider line */
+    private static string[] ParseTableRow(string output, string modelKey)
+    {
+        string[] lines = output.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+        string divider = lines.First(line => line.StartsWith("---", StringComparison.Ordinal));
+        string row = lines.First(line => line.StartsWith(modelKey, StringComparison.Ordinal));
+
+        var cells = new List<string>();
+        int index = 0;
+        while (index < divider.Length)
+        {
+            while (index < divider.Length && divider[index] == ' ')
+                index++;
+            if (index >= divider.Length)
+                break;
+
+            int start = index;
+            while (index < divider.Length && divider[index] == '-')
+                index++;
+
+            int length = Math.Min(index - start, Math.Max(0, row.Length - start));
+            cells.Add(start < row.Length ? row.Substring(start, length).Trim() : string.Empty);
+        }
+
+        return cells.ToArray();
     }
 
     /* Creates a model metadata record with optional resource stats and required files */

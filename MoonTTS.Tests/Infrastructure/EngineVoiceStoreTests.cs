@@ -22,6 +22,7 @@ namespace MoonTTS.Tests.Infrastructure;
             - SaveVoices_WhenExistingVoicesJsonHasNullModelsProperty_OverwritesCleanlyWithoutThrowing()
             - TryGetVoices_WhenModelMapsToNullList_ReturnsNullWithoutThrowing()
             - TryGetVoices_WhenAllEntriesHaveBlankIds_ReturnsNullInsteadOfEmptyList()
+            - SaveVoices_WhenVoicesFilePathIsDirectory_ReturnsFailureWithPath()
 */
 
 /* Unit tests for EngineVoiceStore reading, atomic writing, filtering, and corruption handling */
@@ -248,5 +249,30 @@ public sealed class EngineVoiceStoreTests : IDisposable
 
         // Assert
         Assert.Null(voices);
+    }
+
+    /* Verifies SaveVoices returns a failure containing the path and IO exception when voices.json is an existing directory */
+    [Fact]
+    public void SaveVoices_WhenVoicesFilePathIsDirectory_ReturnsFailureWithPath()
+    {
+        // Arrange
+        string voicesPath = Path.Combine(_engine.RootDirectory, VoiceCatalogFile.FileName);
+        Directory.CreateDirectory(voicesPath);
+        var voices = new List<VoiceInfo>
+        {
+            new("v1", "Voice 1", "en-US")
+        };
+
+        // Act
+        var result = _sut.SaveVoices(_engine, "model-a", voices);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("Failed to write", result.ErrorMessage);
+        Assert.Contains(voicesPath, result.ErrorMessage);
+        Assert.True(
+            result.Exception is IOException or UnauthorizedAccessException,
+            $"Unexpected exception type: {result.Exception?.GetType().FullName}");
+        Assert.Empty(Directory.GetFiles(_engine.RootDirectory, "*.tmp"));
     }
 }

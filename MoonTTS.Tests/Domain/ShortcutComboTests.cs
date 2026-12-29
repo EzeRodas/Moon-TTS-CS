@@ -139,7 +139,9 @@ public sealed class ShortcutComboTests
         Action act = () => _ = new ShortcutCombo(ctrl, false, false, false, mainKey!);
 
         // Assert
-        Assert.Throws<ArgumentNullException>(act);
+        ArgumentNullException ex = Assert.Throws<ArgumentNullException>(act);
+        Assert.Equal("mainKey", ex.ParamName);
+        Assert.Contains("The shortcut must contain a main key.", ex.Message, StringComparison.Ordinal);
     }
 
     /* Verifies constructor throws ArgumentException when no modifier is present and mainKey is not F1-F24 */
@@ -159,6 +161,10 @@ public sealed class ShortcutComboTests
         // Assert
         ArgumentException ex = Assert.Throws<ArgumentException>(act);
         Assert.Equal("mainKey", ex.ParamName);
+        Assert.Equal(
+            "The shortcut must contain at least one modifier key (Ctrl, Alt, Shift, or Win) or be a standalone function key (F1-F24). (Parameter 'mainKey')",
+            ex.Message
+        );
     }
 
     /* Verifies constructor accepts a standalone function key without modifiers and normalizes MainKey */

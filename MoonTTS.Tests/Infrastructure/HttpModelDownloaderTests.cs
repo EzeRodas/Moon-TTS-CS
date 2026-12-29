@@ -617,10 +617,14 @@ public sealed class HttpModelDownloaderTests : IDisposable
             var content = new StreamContent(new ChunkedReadStream(
             [
                 (payload[..250], 0, null),
-                (payload[250..500], 2, null),
-                (payload[500..750], 80, null),
+                (payload[250..300], 0, null),
+                (payload[300..350], 0, null),
+                (payload[350..400], 0, null),
+                (payload[400..450], 0, null),
+                (payload[450..500], 0, null),
+                (payload[500..750], 100, null),
                 (payload[750..], 0, null)
-            ], useSpinWaitForShortDelays: true));
+            ]));
             content.Headers.ContentLength = payload.Length;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         });
@@ -640,7 +644,17 @@ public sealed class HttpModelDownloaderTests : IDisposable
         // Assert
         Assert.True(result.IsSuccess);
         Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "model.onnx")));
-        Assert.Equal(new[] { 25.0, 75.0, 100.0 }, progress.Values);
+        Assert.NotEmpty(progress.Values);
+        Assert.Equal(25.0, progress.Values[0]);
+        Assert.Contains(75.0, progress.Values);
+        Assert.Equal(100.0, progress.Values[^1]);
+        Assert.True(progress.Values.Count < 8, $"Expected rapid chunks to be throttled, got [{string.Join(", ", progress.Values)}].");
+        for (int i = 0; i < progress.Values.Count; i++)
+        {
+            Assert.InRange(progress.Values[i], 0.0, 100.0);
+            if (i > 0)
+                Assert.True(progress.Values[i] >= progress.Values[i - 1], "Progress values must be monotonically non-decreasing.");
+        }
     }
 
     /* Verifies unknown total length skips intermediate percentage reports and still emits 100% on completion */
