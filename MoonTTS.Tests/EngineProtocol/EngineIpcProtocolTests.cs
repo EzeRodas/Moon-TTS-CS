@@ -10,6 +10,7 @@ namespace MoonTTS.Tests.EngineProtocol;
             - WriteAndReadFrameAsync_WithEmptyPayloadOpcodes_RoundTripsHeaderAndEmptyPayload(EngineOpcode opcode)
             - WriteAndReadFrameAsync_WithBinaryPcmPayload_RoundTripsExactBytes()
             - WriteAndReadFrameAsync_WithMultipleSequentialFrames_ReadsInOrderAndReturnsNullAtEof()
+            - WriteAndReadFrameAsync_WithExactMaxPayloadSize_RoundTripsSuccessfully()
             - WriteJsonFrameAsync_AndReadJson_WithEngineMetadataMessage_RoundTripsAndUsesCamelCase()
             - WriteJsonFrameAsync_AndReadJson_WithLoadModelRequest_RoundTripsAndUsesCamelCase()
             - WriteJsonFrameAsync_AndReadJson_WithVoicesResponse_RoundTripsAndUsesCamelCase()
@@ -119,6 +120,39 @@ public sealed class EngineIpcProtocolTests
         Assert.True(third.Value.Payload.IsEmpty);
 
         Assert.Null(eof);
+    }
+
+    /* Verifies a payload of exact MaxPayloadSize writes and reads cleanly at the boundary */
+    [Fact]
+    public async Task WriteAndReadFrameAsync_WithExactMaxPayloadSize_RoundTripsSuccessfully()
+    {
+        // Arrange
+        byte[] payload = new byte[EngineIpcProtocol.MaxPayloadSize];
+        payload[0] = 0xAA;
+        payload[payload.Length / 2] = 0x55;
+        payload[^1] = 0xEE;
+        using var stream = new MemoryStream(EngineIpcProtocol.HeaderSize + payload.Length);
+
+        // Act
+        await EngineIpcProtocol.WriteFrameAsync(stream, EngineOpcode.AudioChunk, payload);
+        long writtenLength = stream.Length;
+        Assert.True(stream.TryGetBuffer(out ArraySegment<byte> wire));
+        uint encodedPayloadLength = BinaryPrimitives.ReadUInt32BigEndian(wire.AsSpan(4, 4));
+        stream.Position = 0;
+        EngineFrame? frame = await EngineIpcProtocol.ReadFrameAsync(stream);
+
+        // Assert
+        Assert.Equal(EngineIpcProtocol.HeaderSize + (long)EngineIpcProtocol.MaxPayloadSize, writtenLength);
+        Assert.Equal((uint)EngineIpcProtocol.MaxPayloadSize, encodedPayloadLength);
+        Assert.NotNull(frame);
+        Assert.Equal(EngineOpcode.AudioChunk, frame.Value.Opcode);
+        Assert.Equal(0, frame.Value.Flags);
+        ReadOnlySpan<byte> roundTripped = frame.Value.Payload.Span;
+        Assert.Equal(EngineIpcProtocol.MaxPayloadSize, roundTripped.Length);
+        Assert.Equal(0xAA, roundTripped[0]);
+        Assert.Equal(0x55, roundTripped[roundTripped.Length / 2]);
+        Assert.Equal(0xEE, roundTripped[^1]);
+        Assert.Equal(stream.Length, stream.Position);
     }
 
     /* Verifies EngineMetadataMessage round-trips through WriteJsonFrameAsync/ReadJson with camelCase wire keys */
@@ -390,7 +424,9 @@ public sealed class EngineIpcProtocolTests
         using var stream = new MemoryStream(bytes[..byteCount]);
 
         // Act & Assert
-        await Assert.ThrowsAsync<EndOfStreamException>(() => EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        EndOfStreamException ex = await Assert.ThrowsAsync<EndOfStreamException>(() =>
+            EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        Assert.Equal("Engine IPC stream ended in the middle of a frame header.", ex.Message);
     }
 
     /* Verifies ReadFrameAsync throws EndOfStreamException when stream ends before declared payload completes */
@@ -424,7 +460,9 @@ public sealed class EngineIpcProtocolTests
         using var stream = new MemoryStream(header);
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidDataException>(() => EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        InvalidDataException ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        Assert.Equal("Engine IPC frame has invalid magic bytes; the stream is out of sync.", ex.Message);
     }
 
     /* Verifies ReadFrameAsync throws InvalidDataException when the header declares a payload larger than MaxPayloadSize */
@@ -442,7 +480,9 @@ public sealed class EngineIpcProtocolTests
         using var stream = new MemoryStream(header);
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidDataException>(() => EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        InvalidDataException ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            EngineIpcProtocol.ReadFrameAsync(stream).AsTask());
+        Assert.Equal($"Invalid engine IPC payload size: {claimedLength} bytes.", ex.Message);
     }
 
     /* Verifies WriteFrameAsync throws InvalidOperationException without writing when payload exceeds MaxPayloadSize */
@@ -454,8 +494,9 @@ public sealed class EngineIpcProtocolTests
         using var stream = new MemoryStream();
 
         // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             EngineIpcProtocol.WriteFrameAsync(stream, EngineOpcode.AudioChunk, oversized).AsTask());
+        Assert.Equal($"Engine IPC payload too large: {oversized.Length} bytes.", ex.Message);
         Assert.Equal(0, stream.Length);
     }
 }

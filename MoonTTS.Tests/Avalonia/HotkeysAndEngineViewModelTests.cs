@@ -13,13 +13,23 @@ namespace MoonTTS.Tests.Avalonia;
 /* File Structure:
         - HotkeysSettingsViewModelTests (Class)
             - Dispose() : void
+            - Constructor_InitializesDefaultFieldValues()
             - Load_PopulatesStateAndResetsRecordingAndEditFlags()
+            - NullDependencies_GuardsAllOperationsWithoutThrowing()
+            - Guards_WithManagersPresent_IgnoreInvalidInputsAndNullSelection()
             - RecordingWorkflow_TogglesCancelsAppliesAndClearsShortcuts()
             - DisplayProperties_ReflectRecordingAndValueStates()
+            - RefreshLocalizedProperties_RaisesPropertyChangedForDisplayProperties()
             - OnToggleAppHotkeyChanged_WithInvalidCombo_RevertsAndSkipsCallback(string)
+            - OnToggleAppHotkeyChanged_WithNullHotkeyManagerAndInvalidCombo_RevertsWithoutCallback()
             - OnToggleAppHotkeyChanged_WithValidCombo_PersistsAndInvokesCallback()
+            - SelectedProfile_WhenSwitched_ActivatesProfileAndReloadsHotkeys()
+            - SelectedProfile_WhenMissingFromStore_ReportsStatus()
+            - LoadProfiles_WhenProfileListIsEmpty_SetsSelectedProfileNull()
+            - LoadProfiles_WhenActiveProfileNameMissing_SelectsFirstProfile()
             - StartAndConfirmAddProfile_CreatesActivatesAndResetsFlags()
             - StartAndConfirmRenameProfile_RenamesSelectedProfileAndResetsFlags()
+            - ProfileMutations_RefreshHotkeysAndKeepSelectionResponsive()
             - CancelAddProfile_ResetsEditFlagsAndName()
             - DeleteProfile_RemovesSelectedProfileAndRefreshesList()
             - DeleteProfile_WhileEditingProfile_ResetsEditModeFlags()
@@ -31,6 +41,9 @@ namespace MoonTTS.Tests.Avalonia;
             - DeleteHotkeyPhrase_RemovesEntryAndRefreshesList()
         - EngineManagementViewModelTests (Class)
             - Dispose() : void
+            - ModelStatusItem_DefaultsAndTagsAndSeparatorCanDelete()
+            - NullDownloadManager_GuardsLoadRescanDownloadAndDelete()
+            - Commands_GuardNullSeparatorAndDownloadingItems()
             - Load_BuildsSeparatorsTagsAndSkipsEmptyEngines()
             - Load_CpuUsageNormalization_SetsMatchingCpuFlags(string, bool, bool, bool)
             - Load_CanDownloadAndCanDelete_ReflectFilePresenceAndDownloadState()
@@ -42,6 +55,10 @@ namespace MoonTTS.Tests.Avalonia;
             - DeleteModel_UnloadsBeforeDeletingFilesAndInvokesCallback()
             - DeleteModel_OnFailure_ReportsStatusAndSkipsCallback()
             - DownloadModelAsync_WhenLoadCalledDuringActiveDownload_UpdatesLiveItemOnCompletion()
+            - DownloadModelAsync_ProgressAfterLoad_UpdatesLiveItemAndClearsAfterCompletion()
+            - DownloadModelAsync_WhenCancelledAfterLoad_MarksLiveItemNotDownloaded()
+            - DownloadModelAsync_WhenDownloaderThrowsAfterLoad_MarksLiveItemNotDownloadedAndReportsStatus()
+            - DownloadModelAsync_WhenModelsClearedMidDownload_CompletesWithoutThrowing()
             - Load_WhileDownloadActive_PreservesInFlightProgressInsteadOfResettingToZero()
             - InlineSynchronizationContext (Nested Class)
 */
@@ -96,6 +113,17 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
     /* Disposes the temporary directory created for the test */
     public void Dispose() => _pathProvider.Dispose();
 
+    /* Verifies constructor defaults before Load() is invoked */
+    [Fact]
+    public void Constructor_InitializesDefaultFieldValues()
+    {
+        // Assert
+        Assert.Equal(string.Empty, _sut.NewProfileName);
+        Assert.Equal("Ctrl+Alt+M", _sut.ToggleAppHotkey);
+        Assert.Equal(string.Empty, _sut.NewHotkeyKey);
+        Assert.Equal(string.Empty, _sut.NewHotkeyPhrase);
+    }
+
     /* Verifies Load populates toggle hotkey, profiles, selected profile, entries, and resets recording/edit flags */
     [Fact]
     public void Load_PopulatesStateAndResetsRecordingAndEditFlags()
@@ -117,6 +145,7 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
 
         // Assert
         Assert.Equal("Ctrl+Shift+T", _sut.ToggleAppHotkey);
+        Assert.Equal(0, _configChangedCount);
         Assert.Single(_sut.AvailableProfiles);
         Assert.NotNull(_sut.SelectedProfile);
         Assert.Equal("Default", _sut.SelectedProfile.Name);
@@ -128,6 +157,81 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.False(_sut.IsRenamingProfile);
         Assert.False(_sut.IsEditingProfile);
         Assert.Equal(string.Empty, _sut.NewProfileName);
+    }
+
+    /* Verifies null optional managers are safely ignored across load, selection, profile, and hotkey commands */
+    [Fact]
+    public async Task NullDependencies_GuardsAllOperationsWithoutThrowing()
+    {
+        // Arrange
+        int configChanged = 0;
+        var statuses = new List<string>();
+        var vm = new HotkeysSettingsViewModel(
+            null,
+            null,
+            null,
+            () => configChanged++,
+            msg => statuses.Add(msg));
+
+        // Act
+        vm.Load();
+        vm.SelectedProfile = new HotkeyProfile { Name = "Ghost", FolderName = "Ghost" };
+        vm.SelectedProfile = null;
+        vm.StartRenameProfileCommand.Execute(null);
+        vm.NewProfileName = "NewProfile";
+        vm.ConfirmAddProfileCommand.Execute(null);
+        vm.DeleteProfileCommand.Execute(null);
+        vm.NewHotkeyKey = "Ctrl+1";
+        vm.NewHotkeyPhrase = "Hello";
+        await vm.AddHotkeyPhraseCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+        await vm.PlayHotkeyPhraseCommand.ExecuteAsync(Guid.NewGuid()).WaitAsync(TestTimeout);
+        vm.DeleteHotkeyPhraseCommand.Execute(Guid.NewGuid());
+
+        // Assert
+        Assert.Empty(vm.AvailableProfiles);
+        Assert.Empty(vm.HotkeyEntries);
+        Assert.False(vm.IsRenamingProfile);
+        Assert.Equal(0, configChanged);
+        Assert.Empty(statuses);
+    }
+
+    /* Verifies commands and selection handlers ignore null selections and blank inputs when managers are present */
+    [Fact]
+    public async Task Guards_WithManagersPresent_IgnoreInvalidInputsAndNullSelection()
+    {
+        // Arrange
+        _sut.Load();
+        _sut.SelectedProfile = null;
+
+        // Act
+        _sut.StartRenameProfileCommand.Execute(null);
+        bool renamingWithoutSelection = _sut.IsRenamingProfile;
+
+        _sut.IsRenamingProfile = true;
+        _sut.NewProfileName = "Renamed";
+        _sut.ConfirmAddProfileCommand.Execute(null);
+
+        _sut.IsRenamingProfile = false;
+        _sut.NewProfileName = "   ";
+        _sut.ConfirmAddProfileCommand.Execute(null);
+
+        _sut.DeleteProfileCommand.Execute(null);
+
+        _sut.NewHotkeyKey = "   ";
+        _sut.NewHotkeyPhrase = "Phrase";
+        await _sut.AddHotkeyPhraseCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+
+        _sut.NewHotkeyKey = "Ctrl+8";
+        _sut.NewHotkeyPhrase = "   ";
+        await _sut.AddHotkeyPhraseCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.False(renamingWithoutSelection);
+        Assert.Single(_profileManager.GetProfiles());
+        Assert.Equal("Default", _profileManager.GetProfiles()[0].Name);
+        Assert.Empty(_sut.HotkeyEntries);
+        Assert.Empty(_hotkeyManager.GetHotkeys());
+        Assert.Empty(_statusMessages);
     }
 
     /* Verifies recording toggle commands, mutual exclusion, CancelRecording, ApplyRecordedHotkey, and ClearNewHotkeyKey */
@@ -145,6 +249,21 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         /* Starting phrase recording cancels toggle recording */
         _sut.ToggleRecordingPhraseHotkeyCommand.Execute(null);
         Assert.False(_sut.IsRecordingToggleHotkey);
+        Assert.True(_sut.IsRecordingPhraseHotkey);
+
+        /* Starting toggle recording cancels active phrase recording */
+        _sut.ToggleRecordingToggleHotkeyCommand.Execute(null);
+        Assert.True(_sut.IsRecordingToggleHotkey);
+        Assert.False(_sut.IsRecordingPhraseHotkey);
+
+        /* Switching back to phrase recording and toggling it off via the same command cancels recording */
+        _sut.ToggleRecordingPhraseHotkeyCommand.Execute(null);
+        Assert.True(_sut.IsRecordingPhraseHotkey);
+        _sut.ToggleRecordingPhraseHotkeyCommand.Execute(null);
+        Assert.False(_sut.IsRecordingPhraseHotkey);
+
+        /* Re-enter phrase recording and apply shortcut */
+        _sut.ToggleRecordingPhraseHotkeyCommand.Execute(null);
         Assert.True(_sut.IsRecordingPhraseHotkey);
 
         /* Applying while phrase recording updates NewHotkeyKey and stops recording */
@@ -212,6 +331,27 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.Equal(_sut.L.Strings.PressKeys, _sut.PhraseHotkeyDisplayText);
     }
 
+    /* Verifies RefreshLocalizedProperties raises PropertyChanged for all localized display properties */
+    [Fact]
+    public void RefreshLocalizedProperties_RaisesPropertyChangedForDisplayProperties()
+    {
+        // Arrange
+        var changedProperties = new List<string>();
+        _sut.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != null)
+                changedProperties.Add(e.PropertyName);
+        };
+
+        // Act
+        _sut.RefreshLocalizedProperties();
+
+        // Assert
+        Assert.Contains(nameof(HotkeysSettingsViewModel.ToggleHotkeyDisplayText), changedProperties);
+        Assert.Contains(nameof(HotkeysSettingsViewModel.PhraseHotkeyDisplayText), changedProperties);
+        Assert.Contains(nameof(HotkeysSettingsViewModel.ToggleRecordButtonText), changedProperties);
+    }
+
     /* Verifies invalid global toggle shortcuts revert to the saved config value and do not invoke onConfigChanged */
     [Theory]
     [InlineData("")]
@@ -231,6 +371,38 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.Equal("Ctrl+Alt+M", _sut.ToggleAppHotkey);
         Assert.Equal("Ctrl+Alt+M", _repo.AppConfig.ToggleAppHotkey);
         Assert.Equal(0, _configChangedCount);
+
+        /* Verify _isLoading was reset so a subsequent valid shortcut still persists */
+        _sut.ToggleAppHotkey = "Ctrl+Shift+Y";
+        Assert.Equal("Ctrl+Shift+Y", _repo.AppConfig.ToggleAppHotkey);
+        Assert.Equal(1, _configChangedCount);
+    }
+
+    /* Verifies invalid toggle shortcut returns early without invoking onConfigChanged even when HotkeyManager is null */
+    [Fact]
+    public void OnToggleAppHotkeyChanged_WithNullHotkeyManagerAndInvalidCombo_RevertsWithoutCallback()
+    {
+        // Arrange
+        int configChanged = 0;
+        _repo.AppConfig.ToggleAppHotkey = "Ctrl+Alt+M";
+        var vm = new HotkeysSettingsViewModel(
+            _settingsManager,
+            null,
+            _profileManager,
+            () => configChanged++,
+            msg => _statusMessages.Add(msg));
+        vm.Load();
+
+        // Act
+        vm.ToggleAppHotkey = "Ctrl+";
+
+        // Assert
+        Assert.Equal("Ctrl+Alt+M", vm.ToggleAppHotkey);
+        Assert.Equal(0, configChanged);
+
+        /* Verify _isLoading was reset so a valid update invokes onConfigChanged */
+        vm.ToggleAppHotkey = "Ctrl+Shift+J";
+        Assert.Equal(1, configChanged);
     }
 
     /* Verifies a valid global toggle shortcut persists through HotkeyManager and invokes onConfigChanged */
@@ -250,21 +422,113 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.Empty(_statusMessages);
     }
 
-    /* Verifies StartAddProfile and ConfirmAddProfile create, activate, select, and reset edit state */
+    /* Verifies switching SelectedProfile activates the target profile and reloads its hotkeys */
     [Fact]
-    public void StartAndConfirmAddProfile_CreatesActivatesAndResetsFlags()
+    public void SelectedProfile_WhenSwitched_ActivatesProfileAndReloadsHotkeys()
+    {
+        // Arrange
+        _profileManager.CreateProfile("Work");
+        var defaultHotkeys = new List<HotkeyEntry>
+        {
+            new() { Id = Guid.NewGuid(), Hotkey = "Ctrl+1", Text = "Default phrase" }
+        };
+        var workHotkeys = new List<HotkeyEntry>
+        {
+            new() { Id = Guid.NewGuid(), Hotkey = "Ctrl+2", Text = "Work phrase" }
+        };
+        _repo.Hotkeys = defaultHotkeys;
+        _repo.HotkeysChanged += () =>
+        {
+            if (_repo.ProfileData.ActiveProfileName == "Work")
+                _repo.Hotkeys = workHotkeys;
+        };
+        _sut.Load();
+        Assert.Single(_sut.HotkeyEntries);
+        Assert.Equal("Ctrl+1", _sut.HotkeyEntries[0].Hotkey);
+
+        // Act
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "Work");
+
+        // Assert
+        Assert.Equal("Work", _profileManager.GetActiveProfile().Name);
+        Assert.Single(_sut.HotkeyEntries);
+        Assert.Equal("Ctrl+2", _sut.HotkeyEntries[0].Hotkey);
+        Assert.Empty(_statusMessages);
+    }
+
+    /* Verifies selecting a profile that no longer exists in the store reports an error through showStatus */
+    [Fact]
+    public void SelectedProfile_WhenMissingFromStore_ReportsStatus()
     {
         // Arrange
         _sut.Load();
 
         // Act
+        _sut.SelectedProfile = new HotkeyProfile { Name = "Ghost", FolderName = "Ghost" };
+
+        // Assert
+        Assert.Single(_statusMessages);
+        Assert.Equal("Profile 'Ghost' was not found.", _statusMessages[0]);
+    }
+
+    /* Verifies LoadProfiles sets SelectedProfile to null when the repository profile list is empty */
+    [Fact]
+    public void LoadProfiles_WhenProfileListIsEmpty_SetsSelectedProfileNull()
+    {
+        // Arrange
+        _sut.Load();
+        Assert.NotNull(_sut.SelectedProfile);
+        _repo.ProfileData.Profiles.Clear();
+
+        // Act
+        _sut.LoadProfiles();
+
+        // Assert
+        Assert.Empty(_sut.AvailableProfiles);
+        Assert.Null(_sut.SelectedProfile);
+    }
+
+    /* Verifies LoadProfiles falls back to the first profile when ActiveProfileName does not match any profile */
+    [Fact]
+    public void LoadProfiles_WhenActiveProfileNameMissing_SelectsFirstProfile()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "NonExistent",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Alpha", FolderName = "Alpha" },
+                new() { Name = "Beta", FolderName = "Beta" }
+            }
+        };
+
+        // Act
+        _sut.LoadProfiles();
+
+        // Assert
+        Assert.NotNull(_sut.SelectedProfile);
+        Assert.Equal("Alpha", _sut.SelectedProfile.Name);
+    }
+
+    /* Verifies StartAddProfile clears prior input and ConfirmAddProfile creates, activates, selects, and resets flags */
+    [Fact]
+    public void StartAndConfirmAddProfile_CreatesActivatesAndResetsFlags()
+    {
+        // Arrange
+        _sut.Load();
+        _sut.NewProfileName = "Stale";
+
+        // Act
         _sut.StartAddProfileCommand.Execute(null);
+        string clearedAfterStart = _sut.NewProfileName;
         bool addingAfterStart = _sut.IsAddingProfile;
         bool editingAfterStart = _sut.IsEditingProfile;
         _sut.NewProfileName = "  Gaming  ";
         _sut.ConfirmAddProfileCommand.Execute(null);
 
         // Assert
+        Assert.Equal(string.Empty, clearedAfterStart);
         Assert.True(addingAfterStart);
         Assert.True(editingAfterStart);
         Assert.False(_sut.IsAddingProfile);
@@ -300,6 +564,56 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.NotNull(_sut.SelectedProfile);
         Assert.Equal("Work", _sut.SelectedProfile.Name);
         Assert.Single(_sut.AvailableProfiles);
+        Assert.Empty(_statusMessages);
+    }
+
+    /* Verifies create, rename, and delete refresh HotkeyEntries and reset _isLoading so profile switching keeps working */
+    [Fact]
+    public void ProfileMutations_RefreshHotkeysAndKeepSelectionResponsive()
+    {
+        // Arrange
+        _profileManager.CreateProfile("Other");
+        var defaultEntries = new List<HotkeyEntry> { new() { Id = Guid.NewGuid(), Hotkey = "Ctrl+C", Text = "Default" } };
+        var gamingEntries = new List<HotkeyEntry> { new() { Id = Guid.NewGuid(), Hotkey = "Ctrl+A", Text = "Gaming" } };
+        var renamedEntries = new List<HotkeyEntry> { new() { Id = Guid.NewGuid(), Hotkey = "Ctrl+B", Text = "Renamed" } };
+        _repo.Hotkeys = defaultEntries;
+        _repo.ProfilesChanged += () =>
+        {
+            _repo.Hotkeys = _repo.ProfileData.ActiveProfileName switch
+            {
+                "Gaming" => gamingEntries,
+                "GamingRenamed" => renamedEntries,
+                _ => defaultEntries
+            };
+        };
+        _sut.Load();
+
+        // Act & Assert: create profile refreshes hotkeys and leaves SelectedProfile switching active
+        _sut.StartAddProfileCommand.Execute(null);
+        _sut.NewProfileName = "Gaming";
+        _sut.ConfirmAddProfileCommand.Execute(null);
+        Assert.Single(_sut.HotkeyEntries);
+        Assert.Equal("Ctrl+A", _sut.HotkeyEntries[0].Hotkey);
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "Other");
+        Assert.Equal("Other", _profileManager.GetActiveProfile().Name);
+
+        // Act & Assert: rename profile refreshes hotkeys and leaves SelectedProfile switching active
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "Gaming");
+        _sut.StartRenameProfileCommand.Execute(null);
+        _sut.NewProfileName = "GamingRenamed";
+        _sut.ConfirmAddProfileCommand.Execute(null);
+        Assert.Single(_sut.HotkeyEntries);
+        Assert.Equal("Ctrl+B", _sut.HotkeyEntries[0].Hotkey);
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "Other");
+        Assert.Equal("Other", _profileManager.GetActiveProfile().Name);
+
+        // Act & Assert: delete profile refreshes hotkeys and leaves SelectedProfile switching active
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "GamingRenamed");
+        _sut.DeleteProfileCommand.Execute(null);
+        Assert.Single(_sut.HotkeyEntries);
+        Assert.Equal("Ctrl+C", _sut.HotkeyEntries[0].Hotkey);
+        _sut.SelectedProfile = _sut.AvailableProfiles.First(p => p.Name == "Other");
+        Assert.Equal("Other", _profileManager.GetActiveProfile().Name);
         Assert.Empty(_statusMessages);
     }
 
@@ -582,6 +896,118 @@ public sealed class EngineManagementViewModelTests : IDisposable
 
     /* Disposes the temporary directory created for the test */
     public void Dispose() => _pathProvider.Dispose();
+
+    /* Verifies ModelStatusItem defaults, individual HasTags checks, and separator CanDelete guard */
+    [Fact]
+    public void ModelStatusItem_DefaultsAndTagsAndSeparatorCanDelete()
+    {
+        // Arrange
+        var item = new ModelStatusItem();
+
+        // Assert defaults and empty/null tags
+        Assert.Equal(string.Empty, item.Name);
+        Assert.Equal(string.Empty, item.SeparatorTitle);
+        Assert.False(item.HasTags);
+
+        item.SizeTag = string.Empty;
+        item.RamUsageTag = string.Empty;
+        item.CpuUsageTag = string.Empty;
+        item.LanguageTag = string.Empty;
+        Assert.False(item.HasTags);
+
+        // Assert each tag independently enables HasTags
+        Assert.True(new ModelStatusItem { SizeTag = "10 MB" }.HasTags);
+        Assert.True(new ModelStatusItem { RamUsageTag = "100 MB" }.HasTags);
+        Assert.True(new ModelStatusItem { CpuUsageTag = "Low" }.HasTags);
+        Assert.True(new ModelStatusItem { LanguageTag = "en" }.HasTags);
+
+        // Assert separator never reports CanDelete even when downloadable and downloaded
+        var separator = new ModelStatusItem
+        {
+            IsSeparator = true,
+            HasDownloadableFiles = true,
+            IsDownloaded = true,
+            IsDownloading = false
+        };
+        Assert.False(separator.CanDelete);
+    }
+
+    /* Verifies null DownloadManager is safely guarded across Load, RescanEngines, DownloadModel, and DeleteModel */
+    [Fact]
+    public async Task NullDownloadManager_GuardsLoadRescanDownloadAndDelete()
+    {
+        // Arrange
+        int rescanned = 0;
+        var unloaded = new List<ModelId>();
+        var vm = new EngineManagementViewModel(
+            null,
+            (_, _) => { },
+            id =>
+            {
+                unloaded.Add(id);
+                return Task.CompletedTask;
+            },
+            () => Task.CompletedTask,
+            () => rescanned++,
+            msg => _statusMessages.Add(msg));
+        var item = new ModelStatusItem { Model = new ModelId("eng", "m") };
+        vm.ModelStatuses.Add(item);
+
+        // Act
+        vm.Load();
+        vm.RescanEnginesCommand.Execute(null);
+        await vm.DownloadModelCommand.ExecuteAsync(item).WaitAsync(TestTimeout);
+        await vm.DeleteModelCommand.ExecuteAsync(item).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.Empty(vm.ModelStatuses);
+        Assert.Equal(0, rescanned);
+        Assert.False(item.IsDownloading);
+        Assert.Empty(unloaded);
+        Assert.Empty(_statusMessages);
+    }
+
+    /* Verifies download, cancel, and delete commands guard null, separator, and already-downloading items */
+    [Fact]
+    public async Task Commands_GuardNullSeparatorAndDownloadingItems()
+    {
+        // Arrange
+        var model = CreateModel("kokoro", "v1", "model.bin");
+        RegisterEngine("kokoro", "Kokoro", model);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _downloader.OnDownloadAsync = (_, _, _, _) =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        _sut.Load();
+        ModelStatusItem separator = _sut.ModelStatuses[0];
+        ModelStatusItem item = _sut.ModelStatuses[1];
+
+        // Act & Assert: null and separator guards before any active download
+        await _sut.DownloadModelCommand.ExecuteAsync(null!).WaitAsync(TestTimeout);
+        await _sut.DownloadModelCommand.ExecuteAsync(separator).WaitAsync(TestTimeout);
+        _sut.CancelDownloadCommand.Execute(null!);
+        await _sut.DeleteModelCommand.ExecuteAsync(null!).WaitAsync(TestTimeout);
+        await _sut.DeleteModelCommand.ExecuteAsync(separator).WaitAsync(TestTimeout);
+        Assert.Equal(0, _downloader.CallCount);
+        Assert.Empty(_unloadedModels);
+
+        // Act & Assert: start download and verify duplicate download / delete guards while active
+        Task downloadTask = _sut.DownloadModelCommand.ExecuteAsync(item);
+        await started.Task.WaitAsync(TestTimeout);
+        Assert.True(item.IsDownloading);
+
+        await _sut.DownloadModelCommand.ExecuteAsync(item).WaitAsync(TestTimeout);
+        await _sut.DeleteModelCommand.ExecuteAsync(item).WaitAsync(TestTimeout);
+        Assert.Equal(1, _downloader.CallCount);
+        Assert.Empty(_unloadedModels);
+
+        gate.SetResult(Result.Success());
+        await downloadTask.WaitAsync(TestTimeout);
+        Assert.False(item.IsDownloading);
+    }
 
     /* Verifies Load creates engine separator headers, formats resource/language tags, and skips empty engines */
     [Fact]
@@ -890,9 +1316,144 @@ public sealed class EngineManagementViewModelTests : IDisposable
         Assert.Contains("No files found", _statusMessages[0]);
     }
 
-    /* Verifies DownloadModelAsync updates the live ModelStatusItem recreated by Load() upon completion */
+    /* Verifies DownloadModelAsync updates the live ModelStatusItem recreated by Load() and skips earlier models */
     [Fact]
     public async Task DownloadModelAsync_WhenLoadCalledDuringActiveDownload_UpdatesLiveItemOnCompletion()
+    {
+        // Arrange
+        var firstModel = CreateModel("kokoro", "first", "first.bin");
+        var secondModel = CreateModel("kokoro", "second", "second.bin");
+        RegisterEngine("kokoro", "Kokoro", firstModel, secondModel);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _downloader.OnDownloadAsync = (_, _, _, _) =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        _sut.Load();
+        ModelStatusItem originalItem = _sut.ModelStatuses[2];
+
+        // Act
+        Task downloadTask = _sut.DownloadModelCommand.ExecuteAsync(originalItem);
+        await started.Task.WaitAsync(TestTimeout);
+        Assert.True(originalItem.IsDownloading);
+
+        _sut.Load();
+        ModelStatusItem firstLiveItem = _sut.ModelStatuses[1];
+        ModelStatusItem liveItem = _sut.ModelStatuses[2];
+        Assert.NotSame(originalItem, liveItem);
+        Assert.False(firstLiveItem.IsDownloading);
+        Assert.True(liveItem.IsDownloading);
+
+        gate.SetResult(Result.Success());
+        await downloadTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.False(liveItem.IsDownloading);
+        Assert.False(originalItem.IsDownloading);
+        Assert.True(liveItem.IsDownloaded);
+        Assert.False(firstLiveItem.IsDownloaded);
+    }
+
+    /* Verifies progress reported after Load() updates the live item and cleanup resets active state on completion */
+    [Fact]
+    public async Task DownloadModelAsync_ProgressAfterLoad_UpdatesLiveItemAndClearsAfterCompletion()
+    {
+        // Arrange
+        var model = CreateModel("kokoro", "v1", "model.bin");
+        RegisterEngine("kokoro", "Kokoro", model);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<double>? capturedProgress = null;
+        _downloader.OnDownloadAsync = (_, _, progress, _) =>
+        {
+            capturedProgress = progress;
+            started.TrySetResult();
+            return gate.Task;
+        };
+
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InlineSynchronizationContext());
+        Task? downloadTask = null;
+        try
+        {
+            _sut.Load();
+            ModelStatusItem originalItem = _sut.ModelStatuses[1];
+
+            // Act
+            downloadTask = _sut.DownloadModelCommand.ExecuteAsync(originalItem);
+            await started.Task.WaitAsync(TestTimeout);
+
+            _sut.Load();
+            ModelStatusItem liveItem = _sut.ModelStatuses[1];
+            Assert.NotSame(originalItem, liveItem);
+
+            capturedProgress?.Report(75.0);
+
+            // Assert live item receives progress after Load()
+            Assert.Equal(75.0, liveItem.Progress);
+
+            gate.SetResult(Result.Success());
+            await downloadTask.WaitAsync(TestTimeout);
+
+            // Assert subsequent Load() reflects cleared active download tracking and reset progress
+            _sut.Load();
+            ModelStatusItem reloadedAfterCompletion = _sut.ModelStatuses[1];
+            Assert.False(reloadedAfterCompletion.IsDownloading);
+            Assert.Equal(0, reloadedAfterCompletion.Progress);
+        }
+        finally
+        {
+            gate.TrySetResult(Result.Failure("Test aborted"));
+            if (downloadTask != null)
+            {
+                await downloadTask.WaitAsync(TestTimeout);
+            }
+
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+    }
+
+    /* Verifies cancelling an in-flight download after Load() resets IsDownloaded on the live item */
+    [Fact]
+    public async Task DownloadModelAsync_WhenCancelledAfterLoad_MarksLiveItemNotDownloaded()
+    {
+        // Arrange
+        var model = CreateModel("kokoro", "v1", "model.bin");
+        RegisterEngine("kokoro", "Kokoro", model);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _downloader.OnDownloadAsync = async (_, _, _, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return Result.Success();
+        };
+        _sut.Load();
+        ModelStatusItem originalItem = _sut.ModelStatuses[1];
+
+        // Act
+        Task downloadTask = _sut.DownloadModelCommand.ExecuteAsync(originalItem);
+        await started.Task.WaitAsync(TestTimeout);
+
+        _sut.Load();
+        ModelStatusItem liveItem = _sut.ModelStatuses[1];
+        Assert.NotSame(originalItem, liveItem);
+        liveItem.IsDownloaded = true;
+
+        _sut.CancelDownloadCommand.Execute(liveItem);
+        await downloadTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.False(liveItem.IsDownloaded);
+        Assert.False(liveItem.IsDownloading);
+        Assert.False(originalItem.IsDownloading);
+        Assert.Empty(_statusMessages);
+    }
+
+    /* Verifies an unexpected downloader exception after Load() marks the live item not downloaded and reports status */
+    [Fact]
+    public async Task DownloadModelAsync_WhenDownloaderThrowsAfterLoad_MarksLiveItemNotDownloadedAndReportsStatus()
     {
         // Arrange
         var model = CreateModel("kokoro", "v1", "model.bin");
@@ -914,14 +1475,53 @@ public sealed class EngineManagementViewModelTests : IDisposable
         _sut.Load();
         ModelStatusItem liveItem = _sut.ModelStatuses[1];
         Assert.NotSame(originalItem, liveItem);
-        Assert.True(liveItem.IsDownloading);
+        liveItem.IsDownloaded = true;
+
+        gate.SetException(new InvalidOperationException("Disk full"));
+        await downloadTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.False(liveItem.IsDownloaded);
+        Assert.False(liveItem.IsDownloading);
+        Assert.False(originalItem.IsDownloading);
+        Assert.Single(_statusMessages);
+        Assert.Equal("Disk full", _statusMessages[0]);
+    }
+
+    /* Verifies clearing models mid-download still completes cleanly without throwing when FindLiveItem returns null */
+    [Fact]
+    public async Task DownloadModelAsync_WhenModelsClearedMidDownload_CompletesWithoutThrowing()
+    {
+        // Arrange
+        var model = CreateModel("kokoro", "v1", "model.bin");
+        RegisterEngine("kokoro", "Kokoro", model);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _downloader.OnDownloadAsync = (_, _, _, _) =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        _sut.Load();
+        ModelStatusItem originalItem = _sut.ModelStatuses[1];
+
+        // Act
+        Task downloadTask = _sut.DownloadModelCommand.ExecuteAsync(originalItem);
+        await started.Task.WaitAsync(TestTimeout);
+
+        _registry.Engines.Clear();
+        _registry.Models.Clear();
+        _sut.Load();
+        Assert.Empty(_sut.ModelStatuses);
 
         gate.SetResult(Result.Success());
         await downloadTask.WaitAsync(TestTimeout);
 
         // Assert
-        Assert.False(liveItem.IsDownloading);
-        Assert.True(liveItem.IsDownloaded);
+        Assert.False(originalItem.IsDownloading);
+        Assert.True(originalItem.IsDownloaded);
+        Assert.Single(_downloadStateChanges);
+        Assert.Equal((model.Id, true), _downloadStateChanges[0]);
     }
 
     /* Verifies Load preserves in-flight download progress instead of resetting active downloads to zero */

@@ -21,6 +21,12 @@ namespace MoonTTS.Tests.Infrastructure;
             - LoadAndSave_WhenPathProviderFails_DoNotThrowAndPreserveDefaults()
             - SetActiveProfile_WhenProfileNameDiffersOnlyInCase_LoadsMatchingProfileHotkeys()
             - SaveHotkeys_WithTraversalActiveProfileFolderName_DoesNotWriteOutsideProfilesDirectory()
+            - LoadAll_ClearsCachedEngineConfigsAndReloadsFromDisk()
+            - SaveMethods_FireOnlyMatchingChangeEvent()
+            - SaveAndGetEngineConfig_WritesToExpectedModelAndUnselectedPaths()
+            - LoadAll_WithCorruptSettingsJsonAndExistingBackup_OverwritesBackupFile()
+            - SaveAppConfig_WhenTargetPathIsDirectory_RethrowsAndDeletesTempFile()
+            - SaveAndLoadHotkeys_WhenProfilesEmptyOrActiveProfileMissing_UseDefaultAndFirstProfileFallbacks()
 */
 
 /* Unit tests for JsonConfigurationRepository persistence, atomic writes, corruption recovery, and profile hotkeys */
@@ -493,5 +499,213 @@ public sealed class JsonConfigurationRepositoryTests : IDisposable
 
         string[] hotkeyFiles = Directory.GetFiles(_pathProvider.RootDirectory, "hotkeys.json", SearchOption.AllDirectories);
         Assert.All(hotkeyFiles, f => Assert.StartsWith(profilesDirWithSep, Path.GetFullPath(f), StringComparison.Ordinal));
+    }
+
+    /* Verifies LoadAll clears cached per-model engine configs so disk updates are loaded on subsequent GetEngineConfig calls */
+    [Fact]
+    public void LoadAll_ClearsCachedEngineConfigsAndReloadsFromDisk()
+    {
+        // Arrange
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        var model = new ModelId("kokoro", "v1");
+        sut.SaveEngineConfig(model, new EngineConfig { VoiceId = "initial_voice", Speed = 1.0f });
+
+        var cached = sut.GetEngineConfig(model);
+        Assert.Equal("initial_voice", cached.VoiceId);
+        Assert.Equal(1.0f, cached.Speed);
+
+        string engineConfigPath = Path.Combine(GetConfigDir(), "engine configurations", "kokoro", "v1.json");
+        File.WriteAllText(engineConfigPath, """{ "VoiceId": "updated_voice", "Speed": 1.75 }""");
+
+        // Act
+        sut.LoadAll();
+        var reloaded = sut.GetEngineConfig(model);
+
+        // Assert
+        Assert.Equal("updated_voice", reloaded.VoiceId);
+        Assert.Equal(1.75f, reloaded.Speed);
+    }
+
+    /* Verifies each Save method raises its matching change event without firing unrelated events */
+    [Fact]
+    public void SaveMethods_FireOnlyMatchingChangeEvent()
+    {
+        // Arrange
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        int appConfigEvents = 0;
+        int dictionaryEvents = 0;
+        int profileEvents = 0;
+        int hotkeyEvents = 0;
+        int historyEvents = 0;
+        int engineConfigEvents = 0;
+
+        sut.AppConfigChanged += () => appConfigEvents++;
+        sut.DictionaryChanged += () => dictionaryEvents++;
+        sut.ProfilesChanged += () => profileEvents++;
+        sut.HotkeysChanged += () => hotkeyEvents++;
+        sut.HistoryChanged += () => historyEvents++;
+        sut.EngineConfigChanged += () => engineConfigEvents++;
+
+        // Act & Assert
+        sut.SaveAppConfig(new AppConfig { Language = "fr" });
+        Assert.Equal((1, 0, 0, 0, 0, 0), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+
+        sut.SaveDictionary(new List<DictionaryEntry> { new() { Original = "a", Spelling = "b" } });
+        Assert.Equal((1, 1, 0, 0, 0, 0), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+
+        sut.SaveProfileData(new ProfileDataStore
+        {
+            ActiveProfileName = "Default",
+            Profiles = new List<HotkeyProfile> { new() { Name = "Default", FolderName = "Default" } }
+        });
+        Assert.Equal((1, 1, 1, 0, 0, 0), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+
+        sut.SaveHotkeys(new List<HotkeyEntry> { new() { Id = Guid.NewGuid(), Text = "hi", Hotkey = "Ctrl+1" } });
+        Assert.Equal((1, 1, 1, 1, 0, 0), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+
+        sut.SaveHistory(new List<HistoryEntry>
+        {
+            new() { Id = Guid.NewGuid(), Text = "hi", CreatedAt = DateTime.UtcNow, WavFileName = "a.wav" }
+        });
+        Assert.Equal((1, 1, 1, 1, 1, 0), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+
+        sut.SaveEngineConfig(new ModelId("kokoro", "v1"), new EngineConfig { VoiceId = "af_sky", Speed = 1.2f });
+        Assert.Equal((1, 1, 1, 1, 1, 1), (appConfigEvents, dictionaryEvents, profileEvents, hotkeyEvents, historyEvents, engineConfigEvents));
+    }
+
+    /* Verifies SaveEngineConfig and GetEngineConfig map ModelId.Unselected and named models to exact relative JSON paths */
+    [Fact]
+    public void SaveAndGetEngineConfig_WritesToExpectedModelAndUnselectedPaths()
+    {
+        // Arrange
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        var model = new ModelId("kokoro", "v1");
+        string expectedUnselectedPath = Path.Combine(GetConfigDir(), "engine configurations", "unselected", "unselected.json");
+        string expectedModelPath = Path.Combine(GetConfigDir(), "engine configurations", "kokoro", "v1.json");
+
+        // Act
+        sut.SaveEngineConfig(ModelId.Unselected, new EngineConfig { VoiceId = "default_voice", Speed = 0.9f });
+        sut.SaveEngineConfig(model, new EngineConfig { VoiceId = "kokoro_voice", Speed = 1.4f });
+
+        // Assert
+        Assert.True(File.Exists(expectedUnselectedPath));
+        Assert.True(File.Exists(expectedModelPath));
+        Assert.Contains("default_voice", File.ReadAllText(expectedUnselectedPath), StringComparison.Ordinal);
+        Assert.Contains("kokoro_voice", File.ReadAllText(expectedModelPath), StringComparison.Ordinal);
+
+        var reader = new JsonConfigurationRepository(_pathProvider);
+        var unselectedConfig = reader.GetEngineConfig(ModelId.Unselected);
+        var modelConfig = reader.GetEngineConfig(model);
+        Assert.Equal("default_voice", unselectedConfig.VoiceId);
+        Assert.Equal(0.9f, unselectedConfig.Speed);
+        Assert.Equal("kokoro_voice", modelConfig.VoiceId);
+        Assert.Equal(1.4f, modelConfig.Speed);
+    }
+
+    /* Verifies corrupt JSON backup creation overwrites an existing timestamped .bak file instead of failing silently */
+    [Fact]
+    public void LoadAll_WithCorruptSettingsJsonAndExistingBackup_OverwritesBackupFile()
+    {
+        // Arrange
+        string configDir = GetConfigDir();
+        Directory.CreateDirectory(configDir);
+        string settingsPath = Path.Combine(configDir, "settings.json");
+        const string oldBackupContent = "old backup content";
+        const string newCorruptPayload = "{ new corrupt json !!!";
+        File.WriteAllText(settingsPath, newCorruptPayload);
+
+        DateTime now = DateTime.UtcNow;
+        string[] candidateBackups =
+        [
+            $"{settingsPath}.corrupt.{now:yyyyMMddHHmmss}.bak",
+            $"{settingsPath}.corrupt.{now.AddSeconds(1):yyyyMMddHHmmss}.bak",
+            $"{settingsPath}.corrupt.{now.AddSeconds(2):yyyyMMddHHmmss}.bak"
+        ];
+
+        foreach (string backupPath in candidateBackups)
+        {
+            File.WriteAllText(backupPath, oldBackupContent);
+        }
+
+        // Act
+        var sut = new JsonConfigurationRepository(_pathProvider);
+
+        // Assert
+        Assert.Equal(ModelId.Unselected, sut.AppConfig.ActiveModel);
+        Assert.Contains(candidateBackups, path => File.ReadAllText(path) == newCorruptPayload);
+    }
+
+    /* Verifies atomic save failure propagates the exception and deletes the temporary file */
+    [Fact]
+    public void SaveAppConfig_WhenTargetPathIsDirectory_RethrowsAndDeletesTempFile()
+    {
+        // Arrange
+        string configDir = GetConfigDir();
+        Directory.CreateDirectory(Path.Combine(configDir, "settings.json"));
+        var sut = new JsonConfigurationRepository(_pathProvider);
+
+        // Act
+        Exception? thrown = Record.Exception(() => sut.SaveAppConfig(new AppConfig { Language = "de" }));
+
+        // Assert
+        Assert.NotNull(thrown);
+        Assert.True(thrown is IOException or UnauthorizedAccessException, $"Unexpected exception type: {thrown.GetType().FullName}");
+        string[] tmpFiles = Directory.GetFiles(_pathProvider.RootDirectory, "*.tmp", SearchOption.AllDirectories);
+        Assert.Empty(tmpFiles);
+    }
+
+    /* Verifies empty profile lists fall back to Default and unmatched active profile names fall back to the first profile */
+    [Fact]
+    public void SaveAndLoadHotkeys_WhenProfilesEmptyOrActiveProfileMissing_UseDefaultAndFirstProfileFallbacks()
+    {
+        // Arrange - empty profiles list must save and load under audio/profiles/Default/hotkeys.json
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        sut.SaveProfileData(new ProfileDataStore
+        {
+            ActiveProfileName = "Ghost",
+            Profiles = new List<HotkeyProfile>()
+        });
+
+        var defaultHotkeyId = Guid.NewGuid();
+        string defaultHotkeysPath = Path.Combine(GetProfilesDir(), "Default", "hotkeys.json");
+
+        // Act
+        sut.SaveHotkeys(new List<HotkeyEntry>
+        {
+            new() { Id = defaultHotkeyId, Text = "Fallback default", Hotkey = "Ctrl+Alt+D" }
+        });
+
+        // Assert
+        Assert.True(File.Exists(defaultHotkeysPath));
+        sut.SetActiveProfile("StillGhost");
+        var loadedDefaultHotkey = Assert.Single(sut.Hotkeys);
+        Assert.Equal(defaultHotkeyId, loadedDefaultHotkey.Id);
+
+        // Arrange - non-empty list with no matching ActiveProfileName must fall back to Profiles[0]
+        sut.SaveProfileData(new ProfileDataStore
+        {
+            ActiveProfileName = "Missing",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Primary", FolderName = "PrimaryFolder" },
+                new() { Name = "Secondary", FolderName = "SecondaryFolder" }
+            }
+        });
+
+        var primaryHotkeyId = Guid.NewGuid();
+        string primaryHotkeysPath = Path.Combine(GetProfilesDir(), "PrimaryFolder", "hotkeys.json");
+
+        // Act
+        sut.SaveHotkeys(new List<HotkeyEntry>
+        {
+            new() { Id = primaryHotkeyId, Text = "Fallback first", Hotkey = "Ctrl+Alt+1" }
+        });
+        sut.SetActiveProfile("AlsoMissing");
+
+        // Assert
+        Assert.True(File.Exists(primaryHotkeysPath));
+        var loadedPrimaryHotkey = Assert.Single(sut.Hotkeys);
+        Assert.Equal(primaryHotkeyId, loadedPrimaryHotkey.Id);
+        Assert.Equal("Fallback first", loadedPrimaryHotkey.Text);
     }
 }

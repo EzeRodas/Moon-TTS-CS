@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using MoonTTS.Domain.Audio;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
@@ -14,6 +15,7 @@ namespace MoonTTS.Tests.Infrastructure;
             - GetAvailableDevices_WhenBackendFails_ReturnsBackendFailure()
             - SetOutputDevices_KeepCurrent_PreservesExistingDevices()
             - SetOutputDevices_NullOrWhitespace_DisablesTargetSink(string? disabledValue)
+            - SetOutputDevices_WhitespaceMonitor_DisablesMonitorSink()
             - SetOutputDevices_ValidIds_UpdatesPrimaryAndMonitorIndependently()
             - SetVolume_ClampsRangeAndScalesPrimaryAndMonitorIndependently(int primaryVol, int monitorVol, short expectedPrimary, short expectedMonitor)
             - StreamPcmAsync_WhenBothOutputsDisabled_ReturnsSuccessWithoutOpeningAnySink()
@@ -28,6 +30,16 @@ namespace MoonTTS.Tests.Infrastructure;
             - StreamPcmAsync_WhenCompleteAsyncFails_ReturnsFailure()
             - StreamPcmAsync_With24BitPcmAndNonUnityVolume_DoesNotCorruptWith16BitSimdScaling()
             - StreamPcmAsync_WithTrailingUnalignedPartialFrame_DoesNotWriteUnalignedBytes()
+            - StreamPcmAsync_WhenPrimaryOpenReturnsNullSession_SkipsNullSessionAndStreamsMonitor()
+            - StreamPcmAsync_WhenPrimaryOpenReturnsNullSessionAndMonitorDisabled_ReturnsDefaultOpenError()
+            - StreamPcmAsync_WhenMonitorOpenReturnsNullSession_SkipsNullSessionAndStreamsPrimary()
+            - StreamPcmAsync_WhenPrimaryOpenFailsAndMonitorDisabled_ReturnsPrimaryOpenError()
+            - StreamPcmAsync_WithStereo16Bit4000ByteChunk_WritesExact50MsAlignedSlices()
+            - StreamPcmAsync_WithOnlyEmptyChunk_PerformsZeroWrites()
+            - StreamPcmAsync_WithExactBlockAlignChunk_WritesFullBlock()
+            - StreamPcmAsync_WhenExternalTokenCancelled_ReturnsPlaybackCancelledFailure()
+            - StreamPcmAsync_WhenChunkEnumerationThrows_ReturnsFailureWithExceptionMessage()
+            - StreamPcmAsync_AfterSessionCompletesWhilePaused_PostCompletionControlsIgnoreOldSessionAndNextSessionStartsUnpaused()
             - YieldChunks(ReadOnlyMemory<byte>[] chunks) : IAsyncEnumerable<ReadOnlyMemory<byte>>
             - ToPcm16Bytes(short[] samples) : byte[]
             - ReadPcm16Samples(IReadOnlyList<byte> bytes) : short[]
@@ -135,6 +147,25 @@ public sealed class LinuxAudioPlayerTests
         Assert.True(result.IsSuccess);
         Assert.Single(backend.OpenedSinks);
         Assert.Equal("sink-monitor", backend.OpenedSinks[0].SinkId);
+    }
+
+    /* Verifies whitespace-only monitor device ID disables the monitor sink */
+    [Fact]
+    public async Task SetOutputDevices_WhitespaceMonitor_DisablesMonitorSink()
+    {
+        // Arrange
+        var backend = new FakeLinuxAudioBackend();
+        var player = new LinuxAudioPlayer(backend);
+        player.SetOutputDevices("sink-primary", "sink-monitor");
+
+        // Act
+        player.SetOutputDevices(monitorDeviceId: "   ");
+        var result = await player.PlayPcmAsync(new byte[4], DefaultFormat).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Single(backend.OpenedSinks);
+        Assert.Equal("sink-primary", backend.OpenedSinks[0].SinkId);
     }
 
     /* Verifies valid IDs update primary and monitor outputs independently */
@@ -426,11 +457,22 @@ public sealed class LinuxAudioPlayerTests
 
         await primaryEnteredWrite.Task.WaitAsync(TestTimeout);
 
-        // Act
+        // Act & Assert
         player.Resume();
+        Assert.Equal(0, primarySession.ResumeCount);
+        Assert.Equal(0, monitorSession.ResumeCount);
+
         player.Pause();
+        Assert.Equal(1, primarySession.PauseCount);
+        Assert.Equal(1, monitorSession.PauseCount);
+        Assert.Equal(0, primarySession.ResumeCount);
+        Assert.Equal(0, monitorSession.ResumeCount);
+
         player.Pause();
         player.Resume();
+        Assert.Equal(1, primarySession.ResumeCount);
+        Assert.Equal(1, monitorSession.ResumeCount);
+
         player.Resume();
         player.Stop();
 
@@ -460,10 +502,12 @@ public sealed class LinuxAudioPlayerTests
         var session2Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var session2Gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        CancellationToken session1Token = default;
         var session1 = new FakeAudioSinkSession
         {
-            OnWriteAsync = (_, _) =>
+            OnWriteAsync = (_, ct) =>
             {
+                session1Token = ct;
                 session1Entered.TrySetResult();
                 return session1Gate.Task;
             }
@@ -493,6 +537,11 @@ public sealed class LinuxAudioPlayerTests
 
         var session2Task = player.StreamPcmAsync(YieldChunks(new byte[] { 5, 6, 7, 8 }), DefaultFormat);
         await session2Entered.Task.WaitAsync(TestTimeout);
+
+        // Assert Session 1 was stopped immediately before releasing its write gate
+        Assert.True(session1.DisposeCount >= 1);
+        Assert.False(session1.IsActive);
+        Assert.True(session1Token.IsCancellationRequested);
 
         // Act
         session1Gate.TrySetResult(Result.Success());
@@ -617,6 +666,294 @@ public sealed class LinuxAudioPlayerTests
         int[] writeSizes = session.SnapshotWriteSizes();
         Assert.NotEmpty(writeSizes);
         Assert.All(writeSizes, size => Assert.Equal(0, size % blockAlign));
+    }
+
+    /* Verifies a null primary sink session is skipped cleanly while monitor playback succeeds */
+    [Fact]
+    public async Task StreamPcmAsync_WhenPrimaryOpenReturnsNullSession_SkipsNullSessionAndStreamsMonitor()
+    {
+        // Arrange
+        var monitorSession = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (sinkId, _) => sinkId == "primary"
+                ? Result<IAudioSinkSession>.Success(null!)
+                : Result<IAudioSinkSession>.Success(monitorSession)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        player.SetOutputDevices("primary", "monitor");
+        byte[] payload = [1, 2, 3, 4];
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(payload), DefaultFormat).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, backend.OpenedSinks.Count);
+        Assert.Equal(payload, monitorSession.SnapshotWrittenBytes());
+        Assert.Equal(1, monitorSession.CompleteCount);
+    }
+
+    /* Verifies a null primary sink session with monitor disabled returns the default initialization error */
+    [Fact]
+    public async Task StreamPcmAsync_WhenPrimaryOpenReturnsNullSessionAndMonitorDisabled_ReturnsDefaultOpenError()
+    {
+        // Arrange
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(null!)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        player.SetOutputDevices("primary", null);
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(new byte[] { 1, 2, 3, 4 }), DefaultFormat).WaitAsync(TestTimeout);
+        player.Stop();
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal("Failed to initialize any Linux audio output stream targets.", result.ErrorMessage);
+    }
+
+    /* Verifies a null monitor sink session is skipped cleanly while primary playback succeeds */
+    [Fact]
+    public async Task StreamPcmAsync_WhenMonitorOpenReturnsNullSession_SkipsNullSessionAndStreamsPrimary()
+    {
+        // Arrange
+        var primarySession = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (sinkId, _) => sinkId == "monitor"
+                ? Result<IAudioSinkSession>.Success(null!)
+                : Result<IAudioSinkSession>.Success(primarySession)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        player.SetOutputDevices("primary", "monitor");
+        byte[] payload = [5, 6, 7, 8];
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(payload), DefaultFormat).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, backend.OpenedSinks.Count);
+        Assert.Equal(payload, primarySession.SnapshotWrittenBytes());
+        Assert.Equal(1, primarySession.CompleteCount);
+    }
+
+    /* Verifies primary open failure with monitor disabled returns the exact primary error message */
+    [Fact]
+    public async Task StreamPcmAsync_WhenPrimaryOpenFailsAndMonitorDisabled_ReturnsPrimaryOpenError()
+    {
+        // Arrange
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Failure("primary open err")
+        };
+        var player = new LinuxAudioPlayer(backend);
+        player.SetOutputDevices("primary", null);
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(new byte[] { 1, 2, 3, 4 }), DefaultFormat).WaitAsync(TestTimeout);
+        player.Stop();
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal("primary open err", result.ErrorMessage);
+        Assert.Single(backend.OpenedSinks);
+    }
+
+    /* Verifies stereo 16-bit 16kHz PCM splits a 4000-byte chunk into exact 50ms-aligned slices [3200, 800] */
+    [Fact]
+    public async Task StreamPcmAsync_WithStereo16Bit4000ByteChunk_WritesExact50MsAlignedSlices()
+    {
+        // Arrange
+        var stereo16Bit = new AudioFormat(16000, 2, 16);
+        var session = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(session)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        byte[] chunk = Enumerable.Range(0, 4000).Select(i => (byte)(i % 251)).ToArray();
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(chunk), stereo16Bit).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new[] { 3200, 800 }, session.SnapshotWriteSizes());
+        Assert.Equal(chunk, session.SnapshotWrittenBytes());
+    }
+
+    /* Verifies streaming only an empty chunk performs zero sink write attempts and completes cleanly */
+    [Fact]
+    public async Task StreamPcmAsync_WithOnlyEmptyChunk_PerformsZeroWrites()
+    {
+        // Arrange
+        var session = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(session)
+        };
+        var player = new LinuxAudioPlayer(backend);
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(Array.Empty<byte>()), DefaultFormat).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(0, session.WriteAttemptCount);
+        Assert.Equal(1, session.CompleteCount);
+    }
+
+    /* Verifies a chunk whose length equals blockAlign (4 bytes for stereo 16-bit) is written completely */
+    [Fact]
+    public async Task StreamPcmAsync_WithExactBlockAlignChunk_WritesFullBlock()
+    {
+        // Arrange
+        var stereo16Bit = new AudioFormat(16000, 2, 16);
+        var session = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(session)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        byte[] singleBlock = [1, 2, 3, 4];
+
+        // Act
+        var result = await player.StreamPcmAsync(YieldChunks(singleBlock), stereo16Bit).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new[] { 4 }, session.SnapshotWriteSizes());
+        Assert.Equal(singleBlock, session.SnapshotWrittenBytes());
+    }
+
+    /* Verifies cancelling the external CancellationToken returns the exact playback cancelled failure */
+    [Fact]
+    public async Task StreamPcmAsync_WhenExternalTokenCancelled_ReturnsPlaybackCancelledFailure()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        var session = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(session)
+        };
+        var player = new LinuxAudioPlayer(backend);
+        var firstChunkYielded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> WaitingChunks(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return new byte[] { 1, 2, 3, 4 };
+            firstChunkYielded.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
+        var streamTask = player.StreamPcmAsync(WaitingChunks(), DefaultFormat, cts.Token);
+        await firstChunkYielded.Task.WaitAsync(TestTimeout);
+
+        // Act
+        cts.Cancel();
+        var result = await streamTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal("Playback cancelled", result.ErrorMessage);
+    }
+
+    /* Verifies an exception thrown during chunk enumeration returns a failure containing the message */
+    [Fact]
+    public async Task StreamPcmAsync_WhenChunkEnumerationThrows_ReturnsFailureWithExceptionMessage()
+    {
+        // Arrange
+        var session = new FakeAudioSinkSession();
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) => Result<IAudioSinkSession>.Success(session)
+        };
+        var player = new LinuxAudioPlayer(backend);
+
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> ThrowingChunks()
+        {
+            yield return new byte[] { 1, 2, 3, 4 };
+            await Task.Yield();
+            throw new InvalidOperationException("synth stream boom");
+        }
+
+        // Act
+        var result = await player.StreamPcmAsync(ThrowingChunks(), DefaultFormat).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Streaming audio failed:", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("synth stream boom", result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    /* Verifies post-completion Pause/Stop ignore the completed session and a subsequent session starts unpaused */
+    [Fact]
+    public async Task StreamPcmAsync_AfterSessionCompletesWhilePaused_PostCompletionControlsIgnoreOldSessionAndNextSessionStartsUnpaused()
+    {
+        // Arrange
+        var session1Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session1Gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session2Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session2Gate = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var session1 = new FakeAudioSinkSession
+        {
+            OnWriteAsync = (_, _) =>
+            {
+                session1Entered.TrySetResult();
+                return session1Gate.Task;
+            }
+        };
+        var session2 = new FakeAudioSinkSession
+        {
+            OnWriteAsync = (_, _) =>
+            {
+                session2Entered.TrySetResult();
+                return session2Gate.Task;
+            }
+        };
+
+        int openCount = 0;
+        var backend = new FakeLinuxAudioBackend
+        {
+            OpenSessionHandler = (_, _) =>
+            {
+                int current = Interlocked.Increment(ref openCount);
+                return Result<IAudioSinkSession>.Success(current == 1 ? session1 : session2);
+            }
+        };
+        var player = new LinuxAudioPlayer(backend);
+
+        var session1Task = player.StreamPcmAsync(YieldChunks(new byte[] { 1, 2, 3, 4 }), DefaultFormat);
+        await session1Entered.Task.WaitAsync(TestTimeout);
+        player.Pause();
+        Assert.Equal(1, session1.PauseCount);
+
+        session1Gate.TrySetResult(Result.Success());
+        var session1Result = await session1Task.WaitAsync(TestTimeout);
+        Assert.True(session1Result.IsSuccess);
+
+        // Act: post-completion controls must not touch session1
+        player.Pause();
+        player.Stop();
+        Assert.Equal(1, session1.PauseCount);
+
+        var session2Task = player.StreamPcmAsync(YieldChunks(new byte[] { 5, 6, 7, 8 }), DefaultFormat);
+        await session2Entered.Task.WaitAsync(TestTimeout);
+        player.Pause();
+        Assert.Equal(1, session2.PauseCount);
+        Assert.Equal(1, session1.PauseCount);
+
+        session2Gate.TrySetResult(Result.Success());
+        var session2Result = await session2Task.WaitAsync(TestTimeout);
+        Assert.True(session2Result.IsSuccess);
     }
 
     /* Yields the supplied PCM byte buffers asynchronously */

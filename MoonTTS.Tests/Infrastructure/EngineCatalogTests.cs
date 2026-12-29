@@ -23,6 +23,8 @@ namespace MoonTTS.Tests.Infrastructure;
             - GetEngines_WhenManifestHasNullModelsArray_SkipsInvalidEngineWithoutThrowing()
             - GetEngines_WhenManifestModelHasNullDownloadFiles_SkipsInvalidEngineWithoutThrowing()
             - GetEngines_WhenExecutableIsSymlinkPointingOutsideEngineFolder_RejectsEngine()
+            - GetEngines_WhenManifestModelsContainNullEntry_SkipsNullAndValidatesRemainingModels()
+            - GetEngines_WhenExecutableIsChainedSymlinkEscapingEngineFolder_RejectsEngine()
 */
 
 /* Unit tests for EngineCatalog manifest discovery, lookup semantics, traversal protection, and refresh caching */
@@ -487,5 +489,96 @@ public sealed class EngineCatalogTests : IDisposable
         var valid = Assert.Single(engines);
         Assert.Equal("valid-engine", valid.Id);
         Assert.DoesNotContain(engines, e => e.Id == "symlink-escape");
+    }
+
+    /* Verifies a null entry inside a manifest models array does not throw and remaining models are still validated */
+    [Fact]
+    public void GetEngines_WhenManifestModelsContainNullEntry_SkipsNullAndValidatesRemainingModels()
+    {
+        // Arrange
+        WriteManifest("01-null-and-invalid", """
+        {
+          "id": "null-and-invalid",
+          "executable": "worker",
+          "models": [
+            null,
+            {
+              "id": "broken-model",
+              "downloadFiles": null
+            }
+          ]
+        }
+        """);
+
+        WriteManifest("02-null-and-valid", """
+        {
+          "id": "null-and-valid",
+          "executable": "worker",
+          "models": [
+            null,
+            {
+              "id": "   ",
+              "downloadFiles": null
+            },
+            {
+              "id": "valid-model",
+              "displayName": "Valid Model",
+              "downloadFiles": {}
+            }
+          ]
+        }
+        """);
+
+        var sut = new EngineCatalog(_pathProvider);
+
+        // Act
+        var engines = sut.GetEngines();
+
+        // Assert
+        var validEngine = Assert.Single(engines);
+        Assert.Equal("null-and-valid", validEngine.Id);
+        Assert.DoesNotContain(engines, e => e.Id == "null-and-invalid");
+
+        var model = Assert.Single(validEngine.Models);
+        Assert.Equal(new ModelId("null-and-valid", "valid-model"), model.Id);
+        Assert.Equal("Valid Model", model.DisplayName);
+    }
+
+    /* Verifies TryResolveExecutable follows chained symlinks to their final target and rejects chains escaping the engine folder */
+    [Fact]
+    public void GetEngines_WhenExecutableIsChainedSymlinkEscapingEngineFolder_RejectsEngine()
+    {
+        // Arrange
+        string outsideExecutable = Path.Combine(_pathProvider.RootDirectory, "outside-chain-target");
+        File.WriteAllText(outsideExecutable, "external payload");
+
+        string chainedEngineDir = WriteManifest("01-chained-symlink", """
+        {
+          "id": "chained-escape",
+          "executable": "link1"
+        }
+        """);
+
+        string link2Path = Path.Combine(chainedEngineDir, "link2");
+        string link1Path = Path.Combine(chainedEngineDir, "link1");
+        File.CreateSymbolicLink(link2Path, outsideExecutable);
+        File.CreateSymbolicLink(link1Path, link2Path);
+
+        WriteManifest("02-valid", """
+        {
+          "id": "valid-engine",
+          "executable": "worker"
+        }
+        """);
+
+        var sut = new EngineCatalog(_pathProvider);
+
+        // Act
+        var engines = sut.GetEngines();
+
+        // Assert
+        var valid = Assert.Single(engines);
+        Assert.Equal("valid-engine", valid.Id);
+        Assert.DoesNotContain(engines, e => e.Id == "chained-escape");
     }
 }

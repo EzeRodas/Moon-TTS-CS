@@ -12,8 +12,10 @@ namespace MoonTTS.Tests.Infrastructure;
 
 /* File Structure:
         - DaemonIpcProtocolTests (Class)
+            - PipeNames_IncludeCurrentUserName()
             - WriteAndReadFrameAsync_WithEmptyPayloadOpcodes_RoundTripsHeaderAndEmptyPayload(DaemonOpcode opcode)
             - WriteAndReadFrameAsync_WithAudioChunk_TransfersRawBinaryPcmWithoutBase64OrJsonWrapping()
+            - WriteAndReadFrameAsync_WithExactMaxPayloadSize_RoundTripsSuccessfully()
             - WriteAndReadFrameAsync_WithJsonRequestAndResponse_RoundTripsViaAppJsonContext()
             - WriteFrameAsync_WithPayloadExceedingMaxPayloadSize_ThrowsInvalidOperationException()
             - ReadFrameAsync_OnEmptyOrTruncatedHeader_ThrowsEndOfStreamException(int byteCount)
@@ -36,7 +38,16 @@ namespace MoonTTS.Tests.Infrastructure;
 /* Unit tests for DaemonIpcProtocol binary framing, AppJsonContext AOT serialization, and ModelIdJsonConverter */
 public sealed class DaemonIpcProtocolTests
 {
-    /* Verifies empty-payload daemon opcodes write the exact 5-byte header and round-trip cleanly */
+    /* Verifies daemon and playback control pipe names include the current OS username */
+    [Fact]
+    public void PipeNames_IncludeCurrentUserName()
+    {
+        // Assert
+        Assert.Equal($"Moon-TTS_Daemon_{Environment.UserName}", DaemonIpcProtocol.PipeName);
+        Assert.Equal($"Moon-TTS_Playback_{Environment.UserName}", DaemonIpcProtocol.PlaybackControlPipeName);
+    }
+
+    /* Verifies empty-payload daemon opcodes write the exact 5-byte header, return Array.Empty<byte>(), and leave stream position exact */
     [Theory]
     [InlineData(DaemonOpcode.AudioEnd)]
     [InlineData(DaemonOpcode.Cancel)]
@@ -49,6 +60,7 @@ public sealed class DaemonIpcProtocolTests
         // Act
         await DaemonIpcProtocol.WriteFrameAsync(stream, opcode, ReadOnlyMemory<byte>.Empty);
         byte[] wire = stream.ToArray();
+        stream.WriteByte(0xAB);
         stream.Position = 0;
         (DaemonOpcode actualOpcode, byte[] payload) = await DaemonIpcProtocol.ReadFrameAsync(stream);
 
@@ -56,8 +68,10 @@ public sealed class DaemonIpcProtocolTests
         Assert.Equal(DaemonIpcProtocol.HeaderSize, wire.Length);
         Assert.Equal((byte)opcode, wire[0]);
         Assert.Equal(0, BinaryPrimitives.ReadInt32BigEndian(wire.AsSpan(1, 4)));
+        Assert.Equal(DaemonIpcProtocol.HeaderSize, stream.Position);
         Assert.Equal(opcode, actualOpcode);
         Assert.Empty(payload);
+        Assert.Same(Array.Empty<byte>(), payload);
     }
 
     /* Verifies AudioChunk frames write raw PCM bytes directly after the 5-byte header without Base64 or JSON */
@@ -81,6 +95,30 @@ public sealed class DaemonIpcProtocolTests
         Assert.Equal(rawPcm, wire[DaemonIpcProtocol.HeaderSize..]);
         Assert.Equal(DaemonOpcode.AudioChunk, actualOpcode);
         Assert.Equal(rawPcm, actualPayload);
+    }
+
+    /* Verifies WriteFrameAsync and ReadFrameAsync accept and round-trip a payload of exact MaxPayloadSize bytes */
+    [Fact]
+    public async Task WriteAndReadFrameAsync_WithExactMaxPayloadSize_RoundTripsSuccessfully()
+    {
+        // Arrange
+        int maxSize = DaemonIpcProtocol.MaxPayloadSize;
+        byte[] maxPayload = new byte[maxSize];
+        maxPayload[0] = 0x11;
+        maxPayload[maxSize / 2] = 0x55;
+        maxPayload[^1] = 0xEE;
+        using var stream = new MemoryStream(DaemonIpcProtocol.HeaderSize + maxSize);
+
+        // Act
+        await DaemonIpcProtocol.WriteFrameAsync(stream, DaemonOpcode.AudioChunk, maxPayload);
+        stream.Position = 0;
+        (DaemonOpcode actualOpcode, byte[] actualPayload) = await DaemonIpcProtocol.ReadFrameAsync(stream);
+
+        // Assert
+        Assert.Equal(DaemonOpcode.AudioChunk, actualOpcode);
+        Assert.Equal(maxSize, actualPayload.Length);
+        Assert.True(actualPayload.AsSpan().SequenceEqual(maxPayload));
+        Assert.Equal(DaemonIpcProtocol.HeaderSize + maxSize, stream.Position);
     }
 
     /* Verifies Request and Response JSON frames round-trip sequentially through DaemonIpcProtocol and AppJsonContext */
@@ -161,7 +199,7 @@ public sealed class DaemonIpcProtocolTests
         await Assert.ThrowsAsync<EndOfStreamException>(() => DaemonIpcProtocol.ReadFrameAsync(stream).AsTask());
     }
 
-    /* Verifies ReadFrameAsync throws InvalidOperationException on negative or oversized header lengths */
+    /* Verifies ReadFrameAsync throws InvalidOperationException with the claimed byte count on negative or oversized header lengths */
     [Theory]
     [InlineData(-1)]
     [InlineData(int.MinValue)]
@@ -174,8 +212,12 @@ public sealed class DaemonIpcProtocolTests
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(1, 4), claimedLength);
         using var stream = new MemoryStream(header);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DaemonIpcProtocol.ReadFrameAsync(stream).AsTask());
+        // Act
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => DaemonIpcProtocol.ReadFrameAsync(stream).AsTask());
+
+        // Assert
+        Assert.False(string.IsNullOrEmpty(ex.Message));
+        Assert.Contains(claimedLength.ToString(), ex.Message, StringComparison.Ordinal);
     }
 
     /* Verifies AppJsonContext round-trips AppConfig including ModelId converter integration */
@@ -422,18 +464,24 @@ public sealed class DaemonIpcProtocolTests
         Assert.Equal(format, actualResp.Format.Value);
     }
 
-    /* Verifies WriteFrameAsync throws InvalidOperationException when payload exceeds MaxPayloadSize */
+    /* Verifies WriteFrameAsync throws InvalidOperationException with byte counts when payload exceeds MaxPayloadSize */
     [Fact]
     public async Task WriteFrameAsync_WithPayloadExceedingMaxPayloadSize_ThrowsInvalidOperationException()
     {
         // Arrange
-        byte[] oversizedPayload = new byte[DaemonIpcProtocol.MaxPayloadSize + 1];
+        int oversizedLength = DaemonIpcProtocol.MaxPayloadSize + 1;
+        byte[] oversizedPayload = new byte[oversizedLength];
 
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        // Act
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             DaemonIpcProtocol.WriteFrameAsync(Stream.Null, DaemonOpcode.AudioChunk, oversizedPayload)
                 .AsTask()
                 .WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // Assert
+        Assert.False(string.IsNullOrEmpty(ex.Message));
+        Assert.Contains(oversizedLength.ToString(), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(DaemonIpcProtocol.MaxPayloadSize.ToString(), ex.Message, StringComparison.Ordinal);
     }
 
     /* Verifies AppJsonContext round-trips UiStrings localization properties */

@@ -17,12 +17,16 @@ namespace MoonTTS.Tests.EngineProtocol;
             - HandleAsync_LoadModelWithMalformedJson_ReturnsInvalidRequestErrorCode()
             - HandleAsync_ListVoices_SendsVoicesResponseAndReturnsTrue()
             - HandleAsync_Synthesize_EmitsNonEmptyAudioChunksThenEndOfStream()
+            - HandleAsync_SynthesizeThrowsWorkerErrorException_EmitsMatchingErrorFrame()
+            - HandleAsync_SynthesizeThrowsUnexpectedException_EmitsSynthesisFailedErrorFrame()
             - HandleAsync_CancelDuringBlockedSynthesize_CancelsTokenAndEmitsEndOfStream()
             - HandleAsync_OverlappingSynthesizeWhileActive_EmitsBusyErrorAndCompletesOriginalJob()
             - HandleAsync_SynthesizeWithInvalidJson_EmitsInvalidRequestError(string jsonPayload)
             - HandleAsync_UnsupportedOpcode_EmitsUnsupportedOpcodeError(EngineOpcode opcode)
             - HandleAsync_Shutdown_ReturnsFalseAndEmitsNoFrame()
             - WaitForIdleAsync_WithActiveSynthesis_CancelsAndAwaitsJob()
+            - WaitForIdleAsync_WhileSynthesisIsGated_DoesNotCompleteUntilJobFinishes()
+            - Dispose_WithActiveSynthesis_CancelsSynthesisToken()
             - Dispose_CalledMultipleTimes_DisposesResourcesOnce()
             - CreateJsonFrame<T>(EngineOpcode opcode, T value, ...) : EngineFrame
             - FrameCaptureStream (Class)
@@ -334,6 +338,68 @@ public sealed class EngineWorkerBaseTests
         Assert.False(capture.TryDequeueFrame(out _));
     }
 
+    /* Verifies WorkerErrorException during Synthesize emits an Error frame with matching code and message */
+    [Fact]
+    public async Task HandleAsync_SynthesizeThrowsWorkerErrorException_EmitsMatchingErrorFrame()
+    {
+        // Arrange
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture)
+        {
+            SynthesizeHandler = (_, _, _) => throw new WorkerErrorException("custom_code", "custom msg")
+        };
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Fail cleanly", VoiceId = "v1" },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        // Act
+        bool keepRunning = await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        EngineFrame response = await capture.ReadNextFrameAsync();
+        EngineErrorMessage error = EngineIpcProtocol.ReadJson(
+            response,
+            EngineProtocolJsonContext.Default.EngineErrorMessage);
+        await worker.WaitForIdleAsync().WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(keepRunning);
+        Assert.Equal(EngineOpcode.Error, response.Opcode);
+        Assert.Equal("custom_code", error.Code);
+        Assert.Equal("custom msg", error.Message);
+        Assert.False(capture.TryDequeueFrame(out _));
+    }
+
+    /* Verifies unexpected exceptions during Synthesize emit an Error frame with code synthesis_failed */
+    [Fact]
+    public async Task HandleAsync_SynthesizeThrowsUnexpectedException_EmitsSynthesisFailedErrorFrame()
+    {
+        // Arrange
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture)
+        {
+            SynthesizeHandler = (_, _, _) => throw new InvalidOperationException("synth boom")
+        };
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Fail unexpectedly", VoiceId = "v1" },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        // Act
+        bool keepRunning = await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        EngineFrame response = await capture.ReadNextFrameAsync();
+        EngineErrorMessage error = EngineIpcProtocol.ReadJson(
+            response,
+            EngineProtocolJsonContext.Default.EngineErrorMessage);
+        await worker.WaitForIdleAsync().WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(keepRunning);
+        Assert.Equal(EngineOpcode.Error, response.Opcode);
+        Assert.Equal("synthesis_failed", error.Code);
+        Assert.Equal("synth boom", error.Message);
+        Assert.False(capture.TryDequeueFrame(out _));
+    }
+
     /* Verifies Cancel interrupts an active synthesis job, emits EndOfStream, and leaves the worker ready for subsequent jobs */
     [Fact]
     public async Task HandleAsync_CancelDuringBlockedSynthesize_CancelsTokenAndEmitsEndOfStream()
@@ -575,6 +641,96 @@ public sealed class EngineWorkerBaseTests
         Assert.True(wasCanceled);
         Assert.True(jobFinished);
         Assert.Equal(EngineOpcode.EndOfStream, terminal.Opcode);
+    }
+
+    /* Verifies WaitForIdleAsync waits for a gated synthesis job to finish rather than returning immediately */
+    [Fact]
+    public async Task WaitForIdleAsync_WhileSynthesisIsGated_DoesNotCompleteUntilJobFinishes()
+    {
+        // Arrange
+        var synthesisStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tokenCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseJob = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool jobFinished = false;
+
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture)
+        {
+            SynthesizeHandler = async (_, ct, _) =>
+            {
+                using CancellationTokenRegistration _ = ct.Register(() => tokenCanceled.TrySetResult());
+                synthesisStarted.TrySetResult();
+                await releaseJob.Task;
+                jobFinished = true;
+            }
+        };
+
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Gated job", VoiceId = "v1" },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        // Act
+        await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        await synthesisStarted.Task.WaitAsync(TestTimeout);
+
+        Task waitTask = worker.WaitForIdleAsync();
+        await tokenCanceled.Task.WaitAsync(TestTimeout);
+        Task completedEarly = await Task.WhenAny(waitTask, Task.Delay(50));
+
+        // Assert
+        Assert.NotSame(waitTask, completedEarly);
+        Assert.False(waitTask.IsCompleted);
+        Assert.False(jobFinished);
+
+        releaseJob.TrySetResult();
+        await waitTask.WaitAsync(TestTimeout);
+        EngineFrame terminal = await capture.ReadNextFrameAsync();
+
+        Assert.True(jobFinished);
+        Assert.Equal(EngineOpcode.EndOfStream, terminal.Opcode);
+    }
+
+    /* Verifies Dispose cancels the active synthesis job's CancellationToken */
+    [Fact]
+    public async Task Dispose_WithActiveSynthesis_CancelsSynthesisToken()
+    {
+        // Arrange
+        var synthesisStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tokenCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var capture = new FrameCaptureStream();
+        var worker = new TestEngineWorker(capture)
+        {
+            SynthesizeHandler = async (_, ct, _) =>
+            {
+                synthesisStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    tokenCanceled.TrySetResult();
+                    throw;
+                }
+            }
+        };
+
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Dispose mid-synthesis", VoiceId = "v1" },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        // Act
+        await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        await synthesisStarted.Task.WaitAsync(TestTimeout);
+        worker.Dispose();
+        await tokenCanceled.Task.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(tokenCanceled.Task.IsCompletedSuccessfully);
+        Assert.Equal(1, worker.DisposeResourcesCount);
     }
 
     /* Verifies repeated Dispose calls invoke DisposeResources exactly once */
