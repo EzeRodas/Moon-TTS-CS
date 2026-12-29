@@ -518,16 +518,19 @@ public class SpeechPipeline : ISpeechPipeline
     public void Stop()
     {
         bool changed;
+        CancellationTokenSource? activeCtsToCancel;
         CancellationTokenSource oldQueueCts;
         lock (_sessionLock)
         {
             changed = IsSpeaking || IsPaused;
-            _activeCts?.Cancel();
+            activeCtsToCancel = _activeCts;
+            _activeCts = null;
             oldQueueCts = _queueCts;
             _queueCts = new CancellationTokenSource();
             IsSpeaking = false;
             IsPaused = false;
         }
+        activeCtsToCancel?.Cancel();
         oldQueueCts.Cancel();
         oldQueueCts.Dispose();
         _audioPlayer.Stop();

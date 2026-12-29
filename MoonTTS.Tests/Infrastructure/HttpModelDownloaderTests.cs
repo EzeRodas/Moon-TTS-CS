@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -12,24 +13,50 @@ namespace MoonTTS.Tests.Infrastructure;
 /* File Structure:
         - HttpModelDownloaderTests (Class)
             - TestTimeout
+            - RetryTestTimeout
             - _pathProvider
             - _destinationFolder
             - HttpModelDownloaderTests()
             - DownloadModelAsync_FreshSingleFile_DownloadsAtomicallyAndReports100()
             - DownloadModelAsync_FreshMultiFile_DownloadsAllFilesAtomicallyAndReports100()
             - DownloadModelAsync_WhenHeadFails_FallsBackToGetProbeAndDownloadsCleanly()
+            - DownloadModelAsync_WhenGetProbeFailsWithContentLength_IgnoresProbeLengthAndSucceeds()
             - DownloadModelAsync_WhenFileAlreadyComplete_SkipsDownloadGetAndReports100()
+            - DownloadModelAsync_WhenExistingFileIsEmptyAndRemoteLengthUnknown_RedownloadsFile()
+            - DownloadModelAsync_WhenExistingFileSizeDiffers_RedownloadsAndOverwrites()
+            - DownloadModelAsync_WhenExistingFileNonEmptyAndRemoteLengthUnknown_SkipsDownload()
+            - DownloadModelAsync_WhenExistingFileHasMatchingSizeButWrongChecksum_RedownloadsAndOverwrites()
+            - DownloadModelAsync_MultiFileWithFirstAlreadyComplete_ReportsAccurateIntermediateProgress()
+            - DownloadModelAsync_MultiChunkDownload_ThrottlesProgressReportsAndReportsIntermediatePercentages()
+            - DownloadModelAsync_WithUnknownTotalLength_SkipsIntermediateReportsAndReports100()
             - DownloadModelAsync_WithExistingPartialFile_ResumesWithRangeAndAppendsBytes()
+            - DownloadModelAsync_ResumedPartialFile_IncludesExistingBytesInIntermediateProgress()
+            - DownloadModelAsync_ResumedPartialFileRetryAfterStreamFailure_DoesNotDoubleCountExistingBytes()
+            - DownloadModelAsync_WhenServerIgnoresRangeAndReturns200_OverwritesPartialFile()
+            - DownloadModelAsync_WhenServerIgnoresRangeAndTruncatesWithoutResponseContentLength_ReturnsFailure()
             - DownloadModelAsync_WhenRangeReturns416_DeletesStalePartAndRestartsFromByte0()
+            - DownloadModelAsync_When416WithNoPartFile_FailsWithoutRetrying()
+            - DownloadModelAsync_WhenTwoConsecutive416Responses_StopsAfterOneReset()
             - DownloadModelAsync_When416OccursAfterTwoTransientErrors_StillResetsAndRetriesFromZero()
             - DownloadModelAsync_WhenServerReturnsTransientStatus_RetriesAndSucceeds(HttpStatusCode statusCode)
+            - DownloadModelAsync_WhenTransient503ExhaustsRetries_PreservesPartAndReturnsFailure()
+            - DownloadModelAsync_WhenServerReturnsBadRequest_CleansUpPartWithoutRetrying()
             - DownloadModelAsync_WhenServerReturnsNotFound_CleansUpPartAndReturnsFailure()
+            - DownloadModelAsync_WhenHttpRequestExceptionExhaustsRetries_ReturnsNetworkErrorFailure()
+            - DownloadModelAsync_WhenIoExceptionOccursMidStream_RetriesAndSucceeds()
+            - DownloadModelAsync_WhenIoExceptionExhaustsRetries_ReturnsFailureAfterThreeAttempts()
+            - DownloadModelAsync_WhenUnexpectedExceptionOccurs_ReturnsGenericFailure()
             - DownloadModelAsync_WithValidChecksum_SucceedsAndMovesFinalFile()
             - DownloadModelAsync_WithMismatchedChecksum_DeletesPartAndReturnsFailure()
             - DownloadModelAsync_WithInvalidManifestFileName_RejectsBeforeAnyHttpRequest(string fileName)
             - DownloadModelAsync_WithBackslashPathTraversal_RejectsManifestPath()
             - DownloadModelAsync_WhenCanceledMidDownload_ReturnsCanceledFailureAndPreservesPartFile()
+            - DownloadModelAsync_WhenCanceledDuringHeadProbe_ReturnsCanceledWithoutGetProbe()
+            - DownloadModelAsync_WhenCanceledDuringGetProbe_ReturnsCanceledWithoutDownloadGet()
             - DownloadModelAsync_WhenResponseStreamTruncatesBeforeContentLength_ReturnsFailure()
+            - DownloadModelAsync_WhenGetOmitsContentLengthAndTruncatesBelowHeadLength_DeletesPartAndFails()
+            - DownloadModelAsync_ResumedPartialWithoutGetContentLength_TruncatedFailsAndDeletesPart()
+            - DownloadModelAsync_ResumedPartialWithoutGetContentLength_MatchingHeadLengthSucceeds()
             - CreateModel(Dictionary<string, string> files, IReadOnlyDictionary<string, string>? checksums) : ModelMetadata
             - CreateBytes(int length, byte seed) : byte[]
             - ComputeSha256Hex(byte[] data) : string
@@ -58,6 +85,22 @@ namespace MoonTTS.Tests.Infrastructure;
                 - Seek(long offset, SeekOrigin origin) : long
                 - SetLength(long value) : void
                 - Write(byte[] buffer, int offset, int count) : void
+            - ChunkedReadStream (Class)
+                - _steps
+                - _useSpinWaitForShortDelays
+                - _index
+                - CanRead
+                - CanSeek
+                - CanWrite
+                - Length
+                - Position
+                - ChunkedReadStream((byte[]? Data, int DelayMs, Exception? Fault)[] steps, bool useSpinWaitForShortDelays)
+                - Read(byte[] buffer, int offset, int count) : int
+                - ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken) : ValueTask<int>
+                - Flush() : void
+                - Seek(long offset, SeekOrigin origin) : long
+                - SetLength(long value) : void
+                - Write(byte[] buffer, int offset, int count) : void
             - TruncatedHttpContent (Class)
                 - _advertisedLength
                 - _actualBytes
@@ -72,6 +115,9 @@ public sealed class HttpModelDownloaderTests : IDisposable
 {
     /* Shared deadline applied to all async assertions to prevent hangs */
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(5);
+
+    /* Extended deadline for tests that intentionally exhaust 3-attempt exponential backoff (500ms + 2000ms) */
+    private static readonly TimeSpan RetryTestTimeout = TimeSpan.FromSeconds(10);
 
     /* Temporary directory provider isolated to each test instance */
     private readonly TestPathProvider _pathProvider = new();
@@ -238,6 +284,55 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Equal(100.0, progress.Values[^1]);
     }
 
+    /* Verifies a non-2xx GET probe response does not pollute expected remote length from its Content-Length header */
+    [Fact]
+    public async Task DownloadModelAsync_WhenGetProbeFailsWithContentLength_IgnoresProbeLengthAndSucceeds()
+    {
+        // Arrange
+        byte[] payload = CreateBytes(256, 0x47);
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.MethodNotAllowed));
+
+            getCount++;
+            if (getCount == 1)
+            {
+                var failedProbe = new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new ByteArrayContent([])
+                };
+                failedProbe.Content.Headers.ContentLength = 9999;
+                return Task.FromResult(failedProbe);
+            }
+
+            var get = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(payload)
+            };
+            get.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(get);
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, getCount);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(finalPath));
+    }
+
     /* Verifies an already-complete file matching remote size and SHA-256 skips GET and reports 100% */
     [Fact]
     public async Task DownloadModelAsync_WhenFileAlreadyComplete_SkipsDownloadGetAndReports100()
@@ -284,6 +379,309 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Equal(1, headCount);
         Assert.Equal(0, getCount);
         Assert.Equal(existing, await File.ReadAllBytesAsync(finalPath));
+        Assert.Equal(new[] { 100.0 }, progress.Values);
+    }
+
+    /* Verifies an existing 0-byte file is never skipped even when remote Content-Length is unknown */
+    [Fact]
+    public async Task DownloadModelAsync_WhenExistingFileIsEmptyAndRemoteLengthUnknown_RedownloadsFile()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] payload = CreateBytes(300, 0x56);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath, []);
+
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            getCount++;
+            if (getCount == 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([(payload, 0, null)])) });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, getCount);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(finalPath));
+    }
+
+    /* Verifies an existing file whose size differs from remote Content-Length is re-downloaded and overwritten */
+    [Fact]
+    public async Task DownloadModelAsync_WhenExistingFileSizeDiffers_RedownloadsAndOverwrites()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] payload = CreateBytes(500, 0x57);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath, CreateBytes(200, 0xEE));
+
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = payload.Length;
+                return Task.FromResult(head);
+            }
+
+            getCount++;
+            var get = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            get.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(get);
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, getCount);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(finalPath));
+    }
+
+    /* Verifies an existing non-empty file is skipped when both HEAD and GET probes omit Content-Length and no checksum is specified */
+    [Fact]
+    public async Task DownloadModelAsync_WhenExistingFileNonEmptyAndRemoteLengthUnknown_SkipsDownload()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] existing = CreateBytes(500, 0x58);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath, existing);
+
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            getCount++;
+            if (getCount == 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, getCount);
+        Assert.Equal(existing, await File.ReadAllBytesAsync(finalPath));
+        Assert.Equal(new[] { 100.0 }, progress.Values);
+    }
+
+    /* Verifies an existing file with matching size but wrong SHA-256 is re-downloaded and overwritten */
+    [Fact]
+    public async Task DownloadModelAsync_WhenExistingFileHasMatchingSizeButWrongChecksum_RedownloadsAndOverwrites()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] payload = CreateBytes(500, 0x59);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath, CreateBytes(500, 0xFF));
+        string expectedHash = ComputeSha256Hex(payload);
+
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = payload.Length;
+                return Task.FromResult(head);
+            }
+
+            getCount++;
+            var get = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            get.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(get);
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(
+            new Dictionary<string, string> { ["model.onnx"] = "https://example.test/model.onnx" },
+            new Dictionary<string, string> { ["model.onnx"] = expectedHash });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, getCount);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(finalPath));
+    }
+
+    /* Verifies multi-file progress includes already-complete files in both totalExpectedBytes and totalDownloaded */
+    [Fact]
+    public async Task DownloadModelAsync_MultiFileWithFirstAlreadyComplete_ReportsAccurateIntermediateProgress()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] existingFirst = CreateBytes(500, 0x5A);
+        byte[] secondPayload = CreateBytes(500, 0x5B);
+        await File.WriteAllBytesAsync(Path.Combine(_destinationFolder, "a.onnx"), existingFirst);
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 500;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (secondPayload[..250], 0, null),
+                (secondPayload[250..], 75, null)
+            ]));
+            content.Headers.ContentLength = secondPayload.Length;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["a.onnx"] = "https://example.test/a.onnx",
+            ["b.onnx"] = "https://example.test/b.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(existingFirst, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "a.onnx")));
+        Assert.Equal(secondPayload, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "b.onnx")));
+        Assert.Contains(progress.Values, p => p == 75.0);
+        Assert.Equal(100.0, progress.Values[^1]);
+    }
+
+    /* Verifies progress reports are throttled within 50ms, emit accurate intermediate percentages, and finish at 100% */
+    [Fact]
+    public async Task DownloadModelAsync_MultiChunkDownload_ThrottlesProgressReportsAndReportsIntermediatePercentages()
+    {
+        // Arrange
+        byte[] payload = CreateBytes(1000, 0x5C);
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = payload.Length;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (payload[..250], 0, null),
+                (payload[250..500], 2, null),
+                (payload[500..750], 80, null),
+                (payload[750..], 0, null)
+            ], useSpinWaitForShortDelays: true));
+            content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "model.onnx")));
+        Assert.Equal(new[] { 25.0, 75.0, 100.0 }, progress.Values);
+    }
+
+    /* Verifies unknown total length skips intermediate percentage reports and still emits 100% on completion */
+    [Fact]
+    public async Task DownloadModelAsync_WithUnknownTotalLength_SkipsIntermediateReportsAndReports100()
+    {
+        // Arrange
+        byte[] payload = CreateBytes(500, 0x5D);
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            getCount++;
+            if (getCount == 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedReadStream([])) });
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (payload[..250], 0, null),
+                (payload[250..], 75, null)
+            ]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "model.onnx")));
         Assert.Equal(new[] { 100.0 }, progress.Values);
     }
 
@@ -350,6 +748,202 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Equal(100.0, progress.Values[^1]);
     }
 
+    /* Verifies resumed 206 downloads include existing .part bytes in intermediate progress accounting on attempt 1 */
+    [Fact]
+    public async Task DownloadModelAsync_ResumedPartialFile_IncludesExistingBytesInIntermediateProgress()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] fullPayload = CreateBytes(1000, 0x62);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath + ".part", fullPayload[..400]);
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = fullPayload.Length;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (fullPayload[400..500], 0, null),
+                (fullPayload[500..], 75, null)
+            ]));
+            content.Headers.ContentLength = 600;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(fullPayload, await File.ReadAllBytesAsync(finalPath));
+        Assert.Equal(50.0, progress.Values[0]);
+        Assert.Equal(100.0, progress.Values[^1]);
+    }
+
+    /* Verifies retrying a resumed 206 download after an attempt-1 stream failure does not double-count existing .part bytes */
+    [Fact]
+    public async Task DownloadModelAsync_ResumedPartialFileRetryAfterStreamFailure_DoesNotDoubleCountExistingBytes()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] fullPayload = CreateBytes(1000, 0x63);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath + ".part", fullPayload[..400]);
+
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = fullPayload.Length;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            if (getAttempts == 1)
+            {
+                var failingContent = new StreamContent(new ChunkedReadStream(
+                [
+                    (null, 0, new HttpRequestException("Mid-stream drop"))
+                ]));
+                failingContent.Headers.ContentLength = 600;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = failingContent });
+            }
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (fullPayload[400..500], 0, null),
+                (fullPayload[500..], 75, null)
+            ]));
+            content.Headers.ContentLength = 600;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(RetryTestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, getAttempts);
+        Assert.Equal(fullPayload, await File.ReadAllBytesAsync(finalPath));
+        Assert.Equal(50.0, progress.Values[0]);
+        Assert.Equal(100.0, progress.Values[^1]);
+    }
+
+    /* Verifies a 200 OK response when .part exists overwrites the stale file instead of appending */
+    [Fact]
+    public async Task DownloadModelAsync_WhenServerIgnoresRangeAndReturns200_OverwritesPartialFile()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] fullPayload = CreateBytes(1000, 0x64);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        await File.WriteAllBytesAsync(finalPath + ".part", CreateBytes(400, 0xEE));
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = fullPayload.Length;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream(
+            [
+                (fullPayload[..100], 0, null),
+                (fullPayload[100..], 75, null)
+            ]));
+            content.Headers.ContentLength = fullPayload.Length;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        var progress = new RecordingProgress();
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, progress, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(fullPayload, await File.ReadAllBytesAsync(finalPath));
+        Assert.Equal(10.0, progress.Values[0]);
+        Assert.Equal(100.0, progress.Values[^1]);
+    }
+
+    /* Verifies a non-resumed 200 OK truncation without Content-Length does not count stale .part bytes toward expectedRemoteLength */
+    [Fact]
+    public async Task DownloadModelAsync_WhenServerIgnoresRangeAndTruncatesWithoutResponseContentLength_ReturnsFailure()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        string partPath = finalPath + ".part";
+        await File.WriteAllBytesAsync(partPath, CreateBytes(900, 0xEE));
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 1000;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream([(CreateBytes(100, 0x65), 0, null)]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Incomplete download", result.ErrorMessage);
+        Assert.False(File.Exists(partPath));
+        Assert.False(File.Exists(finalPath));
+    }
+
     /* Verifies a 416 response on a stale .part file deletes the temp file and restarts cleanly from byte 0 */
     [Fact]
     public async Task DownloadModelAsync_WhenRangeReturns416_DeletesStalePartAndRestartsFromByte0()
@@ -404,6 +998,84 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Equal(new long?[] { stalePart.Length, null }, observedRanges);
         Assert.Equal(fullPayload, await File.ReadAllBytesAsync(finalPath));
         Assert.False(File.Exists(partPath));
+    }
+
+    /* Verifies a 416 response when no .part file exists fails immediately without retrying */
+    [Fact]
+    public async Task DownloadModelAsync_When416WithNoPartFile_FailsWithoutRetrying()
+    {
+        // Arrange
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 300;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable));
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(1, getAttempts);
+        Assert.Contains("416", result.ErrorMessage);
+    }
+
+    /* Verifies two consecutive 416 responses stop after one reset instead of looping indefinitely */
+    [Fact]
+    public async Task DownloadModelAsync_WhenTwoConsecutive416Responses_StopsAfterOneReset()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        string partPath = finalPath + ".part";
+        await File.WriteAllBytesAsync(partPath, CreateBytes(64, 0xEE));
+
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 300;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable));
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(2, getAttempts);
+        Assert.False(File.Exists(partPath));
+        Assert.Contains("416", result.ErrorMessage);
     }
 
     /* Verifies an HTTP 416 range reset after transient failures retries from byte 0 without burning an attempt */
@@ -464,8 +1136,9 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.False(File.Exists(partPath));
     }
 
-    /* Verifies transient 503 and 429 responses retry once and succeed */
+    /* Verifies transient 500, 503, and 429 responses retry once and succeed */
     [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.TooManyRequests)]
     public async Task DownloadModelAsync_WhenServerReturnsTransientStatus_RetriesAndSucceeds(HttpStatusCode statusCode)
@@ -516,6 +1189,92 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.False(File.Exists(finalPath + ".part"));
     }
 
+    /* Verifies exhausting all 3 retries on 503 preserves the .part file and reports status 503 */
+    [Fact]
+    public async Task DownloadModelAsync_WhenTransient503ExhaustsRetries_PreservesPartAndReturnsFailure()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        string partPath = finalPath + ".part";
+        byte[] existingPart = CreateBytes(64, 0xAB);
+        await File.WriteAllBytesAsync(partPath, existingPart);
+
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 512;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { ReasonPhrase = "Unavailable" });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(RetryTestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(3, getAttempts);
+        Assert.Contains("503", result.ErrorMessage);
+        Assert.True(File.Exists(partPath));
+        Assert.Equal(existingPart, await File.ReadAllBytesAsync(partPath));
+    }
+
+    /* Verifies 400 BadRequest deletes any .part file and fails immediately without retrying */
+    [Fact]
+    public async Task DownloadModelAsync_WhenServerReturnsBadRequest_CleansUpPartWithoutRetrying()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        string finalPath = Path.Combine(_destinationFolder, "bad.onnx");
+        string partPath = finalPath + ".part";
+        await File.WriteAllBytesAsync(partPath, CreateBytes(64, 0xBC));
+
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 512;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { ReasonPhrase = "Bad Request" });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["bad.onnx"] = "https://example.test/bad.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(1, getAttempts);
+        Assert.Contains("400", result.ErrorMessage);
+        Assert.False(File.Exists(partPath));
+    }
+
     /* Verifies a non-transient 404 response cleans up any .part file and returns Result.Failure */
     [Fact]
     public async Task DownloadModelAsync_WhenServerReturnsNotFound_CleansUpPartAndReturnsFailure()
@@ -547,6 +1306,163 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Contains("missing.onnx", result.ErrorMessage);
         Assert.False(File.Exists(partPath));
         Assert.False(File.Exists(finalPath));
+    }
+
+    /* Verifies exhausting all 3 HttpRequestException retries returns a network error failure */
+    [Fact]
+    public async Task DownloadModelAsync_WhenHttpRequestExceptionExhaustsRetries_ReturnsNetworkErrorFailure()
+    {
+        // Arrange
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 256;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            throw new HttpRequestException($"Connection reset {getAttempts}");
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(RetryTestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(3, getAttempts);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Network error while downloading model:", result.ErrorMessage);
+    }
+
+    /* Verifies a mid-stream IOException retries and succeeds on the subsequent attempt */
+    [Fact]
+    public async Task DownloadModelAsync_WhenIoExceptionOccursMidStream_RetriesAndSucceeds()
+    {
+        // Arrange
+        byte[] payload = CreateBytes(256, 0x6A);
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = payload.Length;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            if (getAttempts == 1)
+            {
+                var failingContent = new StreamContent(new ChunkedReadStream([(null, 0, new IOException("Transient disk error"))]));
+                failingContent.Headers.ContentLength = payload.Length;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = failingContent });
+            }
+
+            var get = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            get.Content.Headers.ContentLength = payload.Length;
+            return Task.FromResult(get);
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(RetryTestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, getAttempts);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(Path.Combine(_destinationFolder, "model.onnx")));
+    }
+
+    /* Verifies exhausting all 3 IOException retries returns failure referencing the attempt count */
+    [Fact]
+    public async Task DownloadModelAsync_WhenIoExceptionExhaustsRetries_ReturnsFailureAfterThreeAttempts()
+    {
+        // Arrange
+        int getAttempts = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 256;
+                return Task.FromResult(head);
+            }
+
+            getAttempts++;
+            var failingContent = new StreamContent(new ChunkedReadStream([(null, 0, new IOException("Persistent disk error"))]));
+            failingContent.Headers.ContentLength = 256;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = failingContent });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(RetryTestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal(3, getAttempts);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Failed to download model files:", result.ErrorMessage);
+        Assert.Contains("Persistent disk error", result.ErrorMessage);
+    }
+
+    /* Verifies unexpected non-HTTP exceptions return the generic download failure message */
+    [Fact]
+    public async Task DownloadModelAsync_WhenUnexpectedExceptionOccurs_ReturnsGenericFailure()
+    {
+        // Arrange
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 256;
+                return Task.FromResult(head);
+            }
+
+            throw new InvalidOperationException("Unexpected failure");
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Failed to download model files:", result.ErrorMessage);
     }
 
     /* Verifies a matching SHA-256 digest (case-insensitive) succeeds and promotes .part to the final file */
@@ -747,7 +1663,86 @@ public sealed class HttpModelDownloaderTests : IDisposable
         Assert.Equal(firstChunk, await File.ReadAllBytesAsync(partPath));
     }
 
-    /* Verifies truncated response streams shorter than Content-Length fail and avoid committing the file */
+    /* Verifies cancellation during the HEAD probe propagates immediately without falling back to a GET probe */
+    [Fact]
+    public async Task DownloadModelAsync_WhenCanceledDuringHeadProbe_ReturnsCanceledWithoutGetProbe()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        int headCount = 0;
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, token) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                headCount++;
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+
+            getCount++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, cts.Token)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal("Model download was canceled.", result.ErrorMessage);
+        Assert.Equal(1, headCount);
+        Assert.Equal(0, getCount);
+    }
+
+    /* Verifies cancellation during the fallback GET probe stops immediately without starting the download GET */
+    [Fact]
+    public async Task DownloadModelAsync_WhenCanceledDuringGetProbe_ReturnsCanceledWithoutDownloadGet()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        int headCount = 0;
+        int getCount = 0;
+        using var handler = new StubHttpMessageHandler((req, token) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                headCount++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.MethodNotAllowed));
+            }
+
+            getCount++;
+            cts.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, cts.Token)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Equal("Model download was canceled.", result.ErrorMessage);
+        Assert.Equal(1, headCount);
+        Assert.Equal(1, getCount);
+    }
+
+    /* Verifies truncated response streams shorter than Content-Length delete .part and return an incomplete-download failure */
     [Fact]
     public async Task DownloadModelAsync_WhenResponseStreamTruncatesBeforeContentLength_ReturnsFailure()
     {
@@ -787,7 +1782,131 @@ public sealed class HttpModelDownloaderTests : IDisposable
         // Assert
         string finalPath = Path.Combine(_destinationFolder, "model.onnx");
         Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Incomplete download", result.ErrorMessage);
+        Assert.False(File.Exists(finalPath + ".part"));
         Assert.False(File.Exists(finalPath));
+    }
+
+    /* Verifies truncation is caught against HEAD expected length even when GET omits Content-Length */
+    [Fact]
+    public async Task DownloadModelAsync_WhenGetOmitsContentLengthAndTruncatesBelowHeadLength_DeletesPartAndFails()
+    {
+        // Arrange
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 1000;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream([(CreateBytes(100, 0xCE), 0, null)]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Incomplete download", result.ErrorMessage);
+        Assert.False(File.Exists(finalPath + ".part"));
+        Assert.False(File.Exists(finalPath));
+    }
+
+    /* Verifies a resumed 206 without GET Content-Length fails and deletes .part when combined bytes are below HEAD length */
+    [Fact]
+    public async Task DownloadModelAsync_ResumedPartialWithoutGetContentLength_TruncatedFailsAndDeletesPart()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        string partPath = finalPath + ".part";
+        await File.WriteAllBytesAsync(partPath, CreateBytes(400, 0xCF));
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 1000;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream([(CreateBytes(100, 0xD0), 0, null)]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.ErrorMessage);
+        Assert.Contains("Incomplete download", result.ErrorMessage);
+        Assert.False(File.Exists(partPath));
+        Assert.False(File.Exists(finalPath));
+    }
+
+    /* Verifies a resumed 206 without GET Content-Length succeeds when existing plus received bytes equal HEAD length */
+    [Fact]
+    public async Task DownloadModelAsync_ResumedPartialWithoutGetContentLength_MatchingHeadLengthSucceeds()
+    {
+        // Arrange
+        Directory.CreateDirectory(_destinationFolder);
+        byte[] fullPayload = CreateBytes(1000, 0xD1);
+        string finalPath = Path.Combine(_destinationFolder, "model.onnx");
+        string partPath = finalPath + ".part";
+        await File.WriteAllBytesAsync(partPath, fullPayload[..400]);
+
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = fullPayload.Length;
+                return Task.FromResult(head);
+            }
+
+            var content = new StreamContent(new ChunkedReadStream([(fullPayload[400..], 0, null)]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var downloader = new HttpModelDownloader(httpClient);
+        ModelMetadata model = CreateModel(new Dictionary<string, string>
+        {
+            ["model.onnx"] = "https://example.test/model.onnx"
+        });
+
+        // Act
+        Result result = await downloader
+            .DownloadModelAsync(model, _destinationFolder, null, CancellationToken.None)
+            .WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(fullPayload, await File.ReadAllBytesAsync(finalPath));
+        Assert.False(File.Exists(partPath));
     }
 
     /* Builds a ModelMetadata test record with optional SHA-256 checksums */
@@ -916,6 +2035,96 @@ public sealed class HttpModelDownloaderTests : IDisposable
             _cts.Cancel();
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(0);
+        }
+
+        /* Flush is a no-op for a read-only stream */
+        public override void Flush()
+        {
+        }
+
+        /* Seeking is unsupported */
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        /* SetLength is unsupported */
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        /* Writing is unsupported */
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /* Stream delivering scripted chunks with optional pre-chunk delay or injected exception */
+    private sealed class ChunkedReadStream : Stream
+    {
+        /* Ordered sequence of chunk payloads, delays in milliseconds, and optional faults */
+        private readonly (byte[]? Data, int DelayMs, Exception? Fault)[] _steps;
+
+        /* Uses a tight Stopwatch wait for sub-10ms delays to avoid timer-resolution overshoot past 50ms */
+        private readonly bool _useSpinWaitForShortDelays;
+
+        /* Current step index */
+        private int _index;
+
+        /* Stream supports reading only */
+        public override bool CanRead => true;
+
+        /* Stream does not support seeking */
+        public override bool CanSeek => false;
+
+        /* Stream does not support writing */
+        public override bool CanWrite => false;
+
+        /* Length is unsupported on this synthetic stream */
+        public override long Length => throw new NotSupportedException();
+
+        /* Position is unsupported on this synthetic stream */
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        /* Initializes the stream with the ordered steps to replay on ReadAsync calls */
+        public ChunkedReadStream(
+            (byte[]? Data, int DelayMs, Exception? Fault)[] steps,
+            bool useSpinWaitForShortDelays = false)
+        {
+            _steps = steps;
+            _useSpinWaitForShortDelays = useSpinWaitForShortDelays;
+        }
+
+        /* Synchronous read is unused by HttpModelDownloader */
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        /* Returns the next scripted chunk after any requested delay, throws Fault if set, or returns 0 at EOF */
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_index >= _steps.Length)
+                return 0;
+
+            var (data, delayMs, fault) = _steps[_index++];
+            if (delayMs > 0)
+            {
+                if (_useSpinWaitForShortDelays && delayMs < 10)
+                {
+                    long target = Stopwatch.GetTimestamp() + Stopwatch.Frequency * delayMs / 1000;
+                    while (Stopwatch.GetTimestamp() < target)
+                        Thread.SpinWait(16);
+                }
+                else
+                {
+                    await Task.Delay(delayMs, cancellationToken);
+                }
+            }
+
+            if (fault != null)
+                throw fault;
+
+            if (data == null || data.Length == 0)
+                return 0;
+
+            data.CopyTo(buffer.Span);
+            return data.Length;
         }
 
         /* Flush is a no-op for a read-only stream */

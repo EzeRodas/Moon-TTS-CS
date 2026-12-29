@@ -105,7 +105,8 @@ public static partial class TextSplitter
     /* Applies Punkt-style structural rules to avoid splitting after initials, acronyms, decimals, or titles */
     private static bool IsProtectedPeriodBoundary(string text, Match match, int chunkStart)
     {
-        int dotIndex = match.Groups["period"].Index;
+        Group periodGroup = match.Groups["period"];
+        int dotEnd = periodGroup.Index + periodGroup.Length;
         int nextIdx = match.Index + match.Length;
 
         /* Rule 1: Lowercase continuation after a period denotes a mid-sentence abbreviation */
@@ -113,8 +114,8 @@ public static partial class TextSplitter
         if (nextLetter.HasValue && char.IsLower(nextLetter.Value))
             return true;
 
-        /* Extract text inside the current candidate chunk ending right after the period */
-        string upToDot = text.Substring(chunkStart, (dotIndex - chunkStart) + 1);
+        /* Extract text inside the current candidate chunk ending right after all consecutive periods */
+        string upToDot = text.Substring(chunkStart, dotEnd - chunkStart);
 
         /* Rule 2: Multi-dot ellipsis before any remaining text stays attached unless end of string */
         if (upToDot.EndsWith("..", StringComparison.Ordinal) && nextIdx < text.Length)
