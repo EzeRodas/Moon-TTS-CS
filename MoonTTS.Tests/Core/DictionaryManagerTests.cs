@@ -9,16 +9,22 @@ namespace MoonTTS.Tests.Core;
 
 /* File Structure:
         - DictionaryManagerTests (Class)
+            - Constructor_WithPrePopulatedRepository_CompilesRegexImmediately()
+            - Constructor_WithOnlyEmptyOriginalEntries_LeavesReplaceTextUnchanged()
+            - Constructor_WithWhitespaceOnlyOriginalEntries_LeavesReplaceTextUnchanged()
             - AddEntry_WithEmptyOrWhitespaceOriginal_ReturnsFailure(string original)
             - AddEntry_WithEmptyOrWhitespaceSpelling_ReturnsFailure(string spelling)
+            - AddAndUpdateEntry_WithOver100SpacesOnly_ReturnsExactEmptyErrors()
             - AddEntry_AtMaxDictionaryEntriesLimit_ReturnsFailure()
             - AddEntry_OneBelowMaxDictionaryEntriesLimit_SucceedsAndReachesLimit()
             - AddEntry_WithOversizedStrings_TrimsOriginalAndSpellingToMaxLength()
+            - AddEntry_WithExactMaxLengthStrings_PreservesAll100Characters()
             - AddEntry_WhenOriginalHasOver100LeadingSpacesBeforeWord_DoesNotStoreBlankEntry()
             - AddEntry_WithDuplicateCaseInsensitiveOriginal_ReturnsFailure()
             - AddEntry_WithCaseSensitiveEntries_AllowsDifferentCaseAndRejectsConflicts()
             - UpdateEntry_WithMissingId_ReturnsFailure()
-            - UpdateEntry_WithEmptyOriginalOrSpelling_ReturnsFailure(string original, string spelling)
+            - UpdateEntry_WithEmptyOriginalOrSpelling_ReturnsFailure(string original, string spelling, string expectedError)
+            - UpdateEntry_WhenOriginalHasOver100LeadingSpacesBeforeWord_TrimsAndDoesNotStoreBlankEntry()
             - UpdateEntry_OnSelf_SucceedsAndRebuildsReplacementRules()
             - UpdateEntry_WhenConflictingWithAnotherEntry_ReturnsFailureWithoutModifyingEntries()
             - DeleteEntry_WithMissingId_ReturnsFailure()
@@ -28,6 +34,7 @@ namespace MoonTTS.Tests.Core;
             - ReplaceText_WithCaseSensitiveAndInsensitiveEntries_RespectsCaseRules()
             - ReplaceText_WithOverlappingTerms_AppliesLongestMatchPrecedence()
             - ReplaceText_WithWordBoundaries_DoesNotReplacePartialWords()
+            - ReplaceText_WithSymbolStartingEntry_ReplacesAfterWordCharacter()
             - ReplaceText_WithPunctuationEdgedOriginals_ReplacesCorrectly(string original, string spelling, string input, string expected)
 */
 
@@ -45,6 +52,48 @@ public sealed class DictionaryManagerTests
     {
         _repo = new InMemoryConfigurationRepository();
         _sut = new DictionaryManager(_repo);
+    }
+
+    /* Verifies the constructor compiles existing repository entries immediately for ReplaceText */
+    [Fact]
+    public void Constructor_WithPrePopulatedRepository_CompilesRegexImmediately()
+    {
+        // Arrange
+        var seededRepo = new InMemoryConfigurationRepository
+        {
+            DictionaryEntries = new List<DictionaryEntry>
+            {
+                new() { Id = Guid.NewGuid(), Original = "API", Spelling = "A P I", CaseSensitive = false }
+            }
+        };
+
+        // Act
+        var manager = new DictionaryManager(seededRepo);
+        string result = manager.ReplaceText("Call the API now.");
+
+        // Assert
+        Assert.Equal("Call the A P I now.", result);
+    }
+
+    /* Verifies constructing with only empty-original entries compiles no pattern and leaves input unchanged */
+    [Fact]
+    public void Constructor_WithOnlyEmptyOriginalEntries_LeavesReplaceTextUnchanged()
+    {
+        // Arrange
+        var seededRepo = new InMemoryConfigurationRepository
+        {
+            DictionaryEntries = new List<DictionaryEntry>
+            {
+                new() { Id = Guid.NewGuid(), Original = string.Empty, Spelling = "ignored" }
+            }
+        };
+
+        // Act
+        var manager = new DictionaryManager(seededRepo);
+        string result = manager.ReplaceText("Keep this exact text.");
+
+        // Assert
+        Assert.Equal("Keep this exact text.", result);
     }
 
     /* Verifies AddEntry rejects empty or whitespace original terms */
@@ -85,6 +134,32 @@ public sealed class DictionaryManagerTests
         Assert.Equal("Replacement spelling cannot be empty.", result.ErrorMessage);
         Assert.Empty(_sut.GetEntries());
         Assert.Equal(0, _repo.SaveDictionaryCount);
+    }
+
+    /* Verifies AddEntry and UpdateEntry reject strings consisting of over 100 spaces with exact messages */
+    [Fact]
+    public void AddAndUpdateEntry_WithOver100SpacesOnly_ReturnsExactEmptyErrors()
+    {
+        // Arrange
+        string over100Spaces = new(' ', 105);
+        _sut.AddEntry("seed", "seeded");
+        Guid id = _sut.GetEntries()[0].Id;
+
+        // Act
+        Result addBlankOriginal = _sut.AddEntry(over100Spaces, "valid");
+        Result addBlankSpelling = _sut.AddEntry("valid", over100Spaces);
+        Result updateBlankOriginal = _sut.UpdateEntry(id, over100Spaces, "valid", caseSensitive: false);
+        Result updateBlankSpelling = _sut.UpdateEntry(id, "valid", over100Spaces, caseSensitive: false);
+
+        // Assert
+        Assert.True(addBlankOriginal.IsFailure);
+        Assert.Equal("Original word cannot be empty.", addBlankOriginal.ErrorMessage);
+        Assert.True(addBlankSpelling.IsFailure);
+        Assert.Equal("Replacement spelling cannot be empty.", addBlankSpelling.ErrorMessage);
+        Assert.True(updateBlankOriginal.IsFailure);
+        Assert.Equal("Original word cannot be empty.", updateBlankOriginal.ErrorMessage);
+        Assert.True(updateBlankSpelling.IsFailure);
+        Assert.Equal("Replacement spelling cannot be empty.", updateBlankSpelling.ErrorMessage);
     }
 
     /* Verifies AddEntry fails when the dictionary already contains MaxDictionaryEntries items */
@@ -155,6 +230,26 @@ public sealed class DictionaryManagerTests
         Assert.Equal(new string('b', 100), entry.Spelling);
     }
 
+    /* Verifies AddEntry preserves original and spelling strings at the exact 100-character limit */
+    [Fact]
+    public void AddEntry_WithExactMaxLengthStrings_PreservesAll100Characters()
+    {
+        // Arrange
+        string exactOriginal = new('x', 100);
+        string exactSpelling = new('y', 100);
+
+        // Act
+        Result result = _sut.AddEntry(exactOriginal, exactSpelling);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        DictionaryEntry entry = Assert.Single(_sut.GetEntries());
+        Assert.Equal(100, entry.Original.Length);
+        Assert.Equal(100, entry.Spelling.Length);
+        Assert.Equal(exactOriginal, entry.Original);
+        Assert.Equal(exactSpelling, entry.Spelling);
+    }
+
     /* Verifies AddEntry trims leading whitespace before truncating so oversized leading spaces never persist a blank entry */
     [Fact]
     public void AddEntry_WhenOriginalHasOver100LeadingSpacesBeforeWord_DoesNotStoreBlankEntry()
@@ -168,6 +263,45 @@ public sealed class DictionaryManagerTests
         // Assert
         Assert.True(
             result.IsFailure || !string.IsNullOrWhiteSpace(Assert.Single(_sut.GetEntries()).Original));
+    }
+
+    /* Verifies UpdateEntry trims leading whitespace before truncating so oversized leading spaces never persist a blank entry */
+    [Fact]
+    public void UpdateEntry_WhenOriginalHasOver100LeadingSpacesBeforeWord_TrimsAndDoesNotStoreBlankEntry()
+    {
+        // Arrange
+        Assert.True(_sut.AddEntry("initial", "spelling").IsSuccess);
+        Guid id = Assert.Single(_sut.GetEntries()).Id;
+        string paddedOriginal = new string(' ', 105) + "word";
+        string paddedSpelling = new string(' ', 105) + "spoken";
+
+        // Act
+        Result result = _sut.UpdateEntry(id, paddedOriginal, paddedSpelling, caseSensitive: false);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        DictionaryEntry updated = Assert.Single(_sut.GetEntries());
+        Assert.Equal("word", updated.Original);
+        Assert.Equal("spoken", updated.Spelling);
+    }
+
+    /* Verifies RebuildRegex ignores whitespace-only original entries loaded from persistence */
+    [Fact]
+    public void Constructor_WithWhitespaceOnlyOriginalEntries_LeavesReplaceTextUnchanged()
+    {
+        // Arrange
+        var repo = new InMemoryConfigurationRepository();
+        repo.DictionaryEntries =
+        [
+            new DictionaryEntry { Original = "   ", Spelling = "BROKEN", CaseSensitive = false }
+        ];
+        var manager = new DictionaryManager(repo);
+
+        // Act
+        string output = manager.ReplaceText("Hello   world");
+
+        // Assert
+        Assert.Equal("Hello   world", output);
     }
 
     /* Verifies AddEntry rejects duplicate entries ignoring case when default case-insensitive mode is used */
@@ -223,13 +357,13 @@ public sealed class DictionaryManagerTests
         Assert.Single(_sut.GetEntries());
     }
 
-    /* Verifies UpdateEntry rejects empty or whitespace original or spelling values */
+    /* Verifies UpdateEntry rejects empty or whitespace original or spelling values with exact messages */
     [Theory]
-    [InlineData("", "valid")]
-    [InlineData("   ", "valid")]
-    [InlineData("valid", "")]
-    [InlineData("valid", "   ")]
-    public void UpdateEntry_WithEmptyOriginalOrSpelling_ReturnsFailure(string original, string spelling)
+    [InlineData("", "valid", "Original word cannot be empty.")]
+    [InlineData("   ", "valid", "Original word cannot be empty.")]
+    [InlineData("valid", "", "Replacement spelling cannot be empty.")]
+    [InlineData("valid", "   ", "Replacement spelling cannot be empty.")]
+    public void UpdateEntry_WithEmptyOriginalOrSpelling_ReturnsFailure(string original, string spelling, string expectedError)
     {
         // Arrange
         _sut.AddEntry("init", "initial");
@@ -240,6 +374,7 @@ public sealed class DictionaryManagerTests
 
         // Assert
         Assert.True(result.IsFailure);
+        Assert.Equal(expectedError, result.ErrorMessage);
         DictionaryEntry entry = Assert.Single(_sut.GetEntries());
         Assert.Equal("init", entry.Original);
         Assert.Equal("initial", entry.Spelling);
@@ -386,18 +521,32 @@ public sealed class DictionaryManagerTests
         Assert.Equal("Welcome to Big Apple and N Y.", result);
     }
 
-    /* Verifies word boundaries prevent replacing short entries inside longer words */
+    /* Verifies word boundaries prevent replacing short entries as prefixes or suffixes inside longer words */
     [Fact]
     public void ReplaceText_WithWordBoundaries_DoesNotReplacePartialWords()
     {
         // Arrange
-        _sut.AddEntry("cat", "feline");
+        _sut.AddEntry("cat", "dog");
 
         // Act
-        string result = _sut.ReplaceText("The cat saw a catfish and scattered.");
+        string result = _sut.ReplaceText("The cat saw a catfish, a scat, and scattered.");
 
         // Assert
-        Assert.Equal("The feline saw a catfish and scattered.", result);
+        Assert.Equal("The dog saw a catfish, a scat, and scattered.", result);
+    }
+
+    /* Verifies symbol-starting entries omit the leading word boundary and match immediately after word characters */
+    [Fact]
+    public void ReplaceText_WithSymbolStartingEntry_ReplacesAfterWordCharacter()
+    {
+        // Arrange
+        _sut.AddEntry("#1", "number one");
+
+        // Act
+        string result = _sut.ReplaceText("Select item#1 today.");
+
+        // Assert
+        Assert.Equal("Select itemnumber one today.", result);
     }
 
     /* Verifies originals starting or ending with punctuation still match and replace properly */

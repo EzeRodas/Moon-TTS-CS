@@ -23,6 +23,9 @@ namespace MoonTTS.Tests.Core;
             - AssignHotkeyAsync_WhenPathProviderFails_ReturnsFailureWithoutSynthesizingOrPersisting()
             - AssignHotkeyAsync_WithInvalidHotkeyString_ReturnsFailure()
             - AssignHotkeyAsync_WhenActiveProfileNameDiffersOnlyInCase_UsesActiveProfileFolder()
+            - AssignHotkeyAsync_WhenProfileDirectoryMissing_CreatesDirectoryBeforeSynthesis()
+            - AssignHotkeyAsync_WhenActiveProfileMissingFromList_FallsBackToFirstProfileFolder()
+            - AssignHotkeyAsync_WhenProfilesListIsEmpty_FallsBackToDefaultFolder()
             - AssignHotkeyAsync_WithUnnormalizedValidHotkey_PersistsCanonicalCombo()
             - PlayHotkeyAsync_WithExistingEntryAndWavFile_PlaysWavFile()
             - PlayHotkeyAsync_WithUnknownEntryId_ReturnsFailureWithoutPlaying()
@@ -93,13 +96,16 @@ public sealed class HotkeyManagerTests : IDisposable
     {
         // Arrange
         string? raisedHotkey = null;
+        int saveAppConfigCount = 0;
         _sut.OnToggleHotkeyChanged += hotkey => raisedHotkey = hotkey;
+        _repo.AppConfigChanged += () => saveAppConfigCount++;
 
         // Act
         Result result = _sut.AssignToggleHotkey(input);
 
         // Assert
         Assert.True(result.IsSuccess);
+        Assert.Equal(1, saveAppConfigCount);
         Assert.Equal(expected, _repo.AppConfig.ToggleAppHotkey);
         Assert.Equal(expected, _sut.GetToggleHotkey());
         Assert.Equal(expected, raisedHotkey);
@@ -246,6 +252,75 @@ public sealed class HotkeyManagerTests : IDisposable
         Assert.Equal("Ctrl+Alt+A", updated.Hotkey);
         Assert.Equal(expectedWavPath, _speechPipeline.LastSpeakOptions?.ExportPath);
         Assert.True(File.Exists(expectedWavPath));
+    }
+
+    /* Verifies AssignHotkeyAsync creates the missing profile audio directory before invoking synthesis */
+    [Fact]
+    public async Task AssignHotkeyAsync_WhenProfileDirectoryMissing_CreatesDirectoryBeforeSynthesis()
+    {
+        // Arrange
+        string expectedDir = Path.Combine(_pathProvider.GetProfilesDirectory().Value!, "Default");
+        Assert.False(Directory.Exists(expectedDir));
+
+        bool dirExistedBeforeSynthesis = false;
+        _speechPipeline.OnSpeakAsync = (_, options, _) =>
+        {
+            string? exportDir = Path.GetDirectoryName(options.ExportPath);
+            dirExistedBeforeSynthesis = !string.IsNullOrEmpty(exportDir) && Directory.Exists(exportDir);
+            return Task.FromResult(Result<SpeechResult>.Success(new SpeechResult { TotalPcmBytes = 4 }));
+        };
+
+        // Act
+        Result result = await _sut.AssignHotkeyAsync("Ctrl+Alt+D", "Directory check");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.True(dirExistedBeforeSynthesis);
+    }
+
+    /* Verifies GetWavPath falls back to the first profile when ActiveProfileName does not match any stored profile */
+    [Fact]
+    public async Task AssignHotkeyAsync_WhenActiveProfileMissingFromList_FallsBackToFirstProfileFolder()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Ghost",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Fallback", FolderName = "FallbackDir" }
+            }
+        };
+        string expectedDir = Path.Combine(_pathProvider.GetProfilesDirectory().Value!, "FallbackDir");
+
+        // Act
+        Result result = await _sut.AssignHotkeyAsync("Ctrl+Alt+F", "Fallback phrase");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        HotkeyEntry entry = Assert.Single(_repo.Hotkeys);
+        Assert.Equal(Path.Combine(expectedDir, $"{entry.Id}.wav"), _speechPipeline.LastSpeakOptions?.ExportPath);
+    }
+
+    /* Verifies GetWavPath falls back to the Default folder without throwing when ProfileData.Profiles is empty */
+    [Fact]
+    public async Task AssignHotkeyAsync_WhenProfilesListIsEmpty_FallsBackToDefaultFolder()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Ghost",
+            Profiles = new List<HotkeyProfile>()
+        };
+        string expectedDir = Path.Combine(_pathProvider.GetProfilesDirectory().Value!, ProfileManager.DefaultProfileName);
+
+        // Act
+        Result result = await _sut.AssignHotkeyAsync("Ctrl+Alt+E", "Empty store phrase");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        HotkeyEntry entry = Assert.Single(_repo.Hotkeys);
+        Assert.Equal(Path.Combine(expectedDir, $"{entry.Id}.wav"), _speechPipeline.LastSpeakOptions?.ExportPath);
     }
 
     /* Verifies failed synthesis aborts hotkey assignment without persisting an entry */

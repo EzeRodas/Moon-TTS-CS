@@ -23,10 +23,17 @@ namespace MoonTTS.Tests.Core;
             - AddEntry_WithNonPositiveOrNaNSpeed_NormalizesToOne(float speed)
             - AddEntry_WithValidPositiveSpeed_StoresSpeed(float speed)
             - AddEntry_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
+            - AddEntry_WhenHistoryDirectoryIsAFile_ReturnsFailureAndLeavesNoTempFiles()
             - AddEntry_WhenExceedingMaxHistoryEntries_EvictsOldestAndDeletesItsWavFile()
             - FindMatchingEntry_WithExactMatch_ReturnsMatchingEntry()
             - FindMatchingEntry_WhenEntryProcessedTextIsEmpty_MatchesRawText()
             - FindMatchingEntry_WhenSpeedWithinTolerance_ReturnsMatchingEntry()
+            - FindMatchingEntry_WhenQuerySpeedIsNonPositive_MatchesStoredDefaultSpeed(float querySpeed)
+            - FindMatchingEntry_WhenEntrySpeedIsNonPositive_MatchesDefaultQuerySpeed(float entrySpeed)
+            - FindMatchingEntry_WhenModelMatchesButVoiceDiffers_ReturnsNull()
+            - FindMatchingEntry_WhenVoiceMatchesButModelDiffers_ReturnsNull()
+            - FindMatchingEntry_WhenSpeedDiffersByExactlyTolerance_ReturnsNull()
+            - FindMatchingEntry_WhenRawTextMatchesButProcessedTextDiffers_ReturnsNull()
             - FindMatchingEntry_WhenModelIsUnselected_ReturnsNull()
             - FindMatchingEntry_WhenVoiceIsNullOrEmpty_ReturnsNull(string? voice)
             - FindMatchingEntry_WhenSpeedDiffersByAtLeastTolerance_ReturnsNull(float querySpeed)
@@ -37,7 +44,9 @@ namespace MoonTTS.Tests.Core;
             - GetEntryWavPath_WhenWavFileMissingOnDisk_ReturnsFailure()
             - GetEntryWavPath_WhenPathProviderFails_ReturnsFailure()
             - GetEntryWavPath_WithTraversalWavFileName_ResolvesInsideHistoryDirectory()
+            - GetEntryWavPath_WithBlankOrDirectoryOnlyWavFileName_FallsBackToEntryIdFileName(string wavFileName)
             - DeleteEntry_WhenEntryExists_RemovesMetadataDeletesWavAndFiresEvent()
+            - DeleteEntry_WithBlankOrDirectoryOnlyWavFileName_DeletesEntryIdFileName(string wavFileName)
             - DeleteEntry_WhenEntryUnknown_ReturnsFailureAndLeavesRepoUntouched()
             - DeleteEntry_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
             - ClearHistory_WhenEntriesExist_RemovesAllMetadataDeletesWavsAndFiresEvent()
@@ -246,6 +255,32 @@ public sealed class HistoryManagerTests : IDisposable
         Assert.Equal(existing.Id, remaining.Id);
     }
 
+    /* Verifies AddEntry returns a save failure message and leaves no temp files when the history path cannot be written */
+    [Fact]
+    public async Task AddEntry_WhenHistoryDirectoryIsAFile_ReturnsFailureAndLeavesNoTempFiles()
+    {
+        // Arrange
+        string historyDirPath = GetHistoryDir();
+        string? parentDir = Path.GetDirectoryName(historyDirPath);
+        if (!string.IsNullOrEmpty(parentDir))
+            Directory.CreateDirectory(parentDir);
+
+        File.WriteAllText(historyDirPath, "not a directory");
+        int eventCount = 0;
+        _sut.OnHistoryChanged += () => eventCount++;
+
+        // Act
+        var result = await _sut.AddEntry("Blocked", new byte[] { 1, 2, 3, 4 }, new ModelId("kokoro", "v1"), "af_heart");
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("Failed to save history audio file:", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(0, _repo.SaveHistoryCount);
+        Assert.Equal(0, eventCount);
+        Assert.Empty(_repo.HistoryEntries);
+        Assert.Empty(Directory.GetFiles(_pathProvider.RootDirectory, "*.tmp", SearchOption.AllDirectories));
+    }
+
     /* Verifies the 21st entry evicts the oldest entry and deletes its WAV file */
     [Fact]
     public async Task AddEntry_WhenExceedingMaxHistoryEntries_EvictsOldestAndDeletesItsWavFile()
@@ -331,6 +366,116 @@ public sealed class HistoryManagerTests : IDisposable
         // Assert
         Assert.NotNull(match);
         Assert.Equal(entry.Id, match.Id);
+    }
+
+    /* Verifies FindMatchingEntry normalizes non-positive query speeds to 1.0 when matching */
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    public void FindMatchingEntry_WhenQuerySpeedIsNonPositive_MatchesStoredDefaultSpeed(float querySpeed)
+    {
+        // Arrange
+        var model = new ModelId("kokoro", "v1");
+        var entry = CreateSeedEntry(text: "Hello", processedText: "Hello", model: model, voice: "af_heart", speed: 1.0f);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Hello", "Hello", model, "af_heart", querySpeed);
+
+        // Assert
+        Assert.NotNull(match);
+        Assert.Equal(entry.Id, match.Id);
+    }
+
+    /* Verifies FindMatchingEntry normalizes non-positive stored entry speeds to 1.0 when matching */
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    public void FindMatchingEntry_WhenEntrySpeedIsNonPositive_MatchesDefaultQuerySpeed(float entrySpeed)
+    {
+        // Arrange
+        var model = new ModelId("kokoro", "v1");
+        var entry = CreateSeedEntry(text: "Hello", processedText: "Hello", model: model, voice: "af_heart", speed: entrySpeed);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Hello", "Hello", model, "af_heart", 1.0f);
+
+        // Assert
+        Assert.NotNull(match);
+        Assert.Equal(entry.Id, match.Id);
+    }
+
+    /* Verifies FindMatchingEntry returns null when model matches but voice differs */
+    [Fact]
+    public void FindMatchingEntry_WhenModelMatchesButVoiceDiffers_ReturnsNull()
+    {
+        // Arrange
+        var model = new ModelId("kokoro", "v1");
+        var entry = CreateSeedEntry(text: "Hello", processedText: "Hello", model: model, voice: "af_heart", speed: 1.0f);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Hello", "Hello", model, "bf_emma", 1.0f);
+
+        // Assert
+        Assert.Null(match);
+    }
+
+    /* Verifies FindMatchingEntry returns null when voice matches but model differs */
+    [Fact]
+    public void FindMatchingEntry_WhenVoiceMatchesButModelDiffers_ReturnsNull()
+    {
+        // Arrange
+        var storedModel = new ModelId("kokoro", "v1");
+        var queryModel = new ModelId("kokoro", "v2");
+        var entry = CreateSeedEntry(text: "Hello", processedText: "Hello", model: storedModel, voice: "af_heart", speed: 1.0f);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Hello", "Hello", queryModel, "af_heart", 1.0f);
+
+        // Assert
+        Assert.Null(match);
+    }
+
+    /* Verifies FindMatchingEntry excludes entries when the float32 speed delta equals exactly 0.01f */
+    [Fact]
+    public void FindMatchingEntry_WhenSpeedDiffersByExactlyTolerance_ReturnsNull()
+    {
+        // Arrange (0.02f - 0.01f equals 0.01f bit-exact in IEEE-754 float32, unlike 1.01f - 1.0f)
+        Assert.Equal(0.01f, Math.Abs(0.01f - 0.02f));
+        var model = new ModelId("kokoro", "v1");
+        var entry = CreateSeedEntry(text: "Hello", processedText: "Hello", model: model, voice: "af_heart", speed: 0.01f);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Hello", "Hello", model, "af_heart", 0.02f);
+
+        // Assert
+        Assert.Null(match);
+    }
+
+    /* Verifies FindMatchingEntry returns null when raw text matches but processed text differs */
+    [Fact]
+    public void FindMatchingEntry_WhenRawTextMatchesButProcessedTextDiffers_ReturnsNull()
+    {
+        // Arrange
+        var model = new ModelId("kokoro", "v1");
+        var entry = CreateSeedEntry(text: "Dr. Smith", processedText: "Doctor Smith", model: model, voice: "af_heart", speed: 1.0f);
+        CreateWavFileOnDisk(entry.WavFileName);
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var match = _sut.FindMatchingEntry("Dr. Smith", "D R Smith", model, "af_heart", 1.0f);
+
+        // Assert
+        Assert.Null(match);
     }
 
     /* Verifies FindMatchingEntry returns null when the requested model is unselected */
@@ -511,6 +656,27 @@ public sealed class HistoryManagerTests : IDisposable
         Assert.StartsWith(Path.GetFullPath(historyDir) + Path.DirectorySeparatorChar, Path.GetFullPath(result.Value!), StringComparison.Ordinal);
     }
 
+    /* Verifies blank or directory-only WavFileName values fall back to tts_output_{id}.wav */
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("/")]
+    [InlineData("sub/dir/")]
+    public void GetEntryWavPath_WithBlankOrDirectoryOnlyWavFileName_FallsBackToEntryIdFileName(string wavFileName)
+    {
+        // Arrange
+        var entry = CreateSeedEntry(wavFileName: wavFileName);
+        string expectedPath = CreateWavFileOnDisk($"tts_output_{entry.Id}.wav");
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var result = _sut.GetEntryWavPath(entry.Id);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expectedPath, result.Value);
+    }
+
     /* Verifies DeleteEntry removes metadata, deletes the WAV file on disk, and fires OnHistoryChanged */
     [Fact]
     public void DeleteEntry_WhenEntryExists_RemovesMetadataDeletesWavAndFiresEvent()
@@ -535,6 +701,27 @@ public sealed class HistoryManagerTests : IDisposable
         Assert.Equal(second.Id, remaining.Id);
         Assert.False(File.Exists(firstWav));
         Assert.True(File.Exists(secondWav));
+    }
+
+    /* Verifies DeleteEntry deletes tts_output_{id}.wav when WavFileName is blank or directory-only */
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("sub/dir/")]
+    public void DeleteEntry_WithBlankOrDirectoryOnlyWavFileName_DeletesEntryIdFileName(string wavFileName)
+    {
+        // Arrange
+        var entry = CreateSeedEntry(wavFileName: wavFileName);
+        string expectedPath = CreateWavFileOnDisk($"tts_output_{entry.Id}.wav");
+        _repo.HistoryEntries = new List<HistoryEntry> { entry };
+
+        // Act
+        var result = _sut.DeleteEntry(entry.Id);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.False(File.Exists(expectedPath));
+        Assert.Empty(_repo.HistoryEntries);
     }
 
     /* Verifies DeleteEntry returns failure and leaves repository untouched when the id is unknown */

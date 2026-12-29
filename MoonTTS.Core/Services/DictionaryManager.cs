@@ -95,8 +95,12 @@ public class DictionaryManager
         if (string.IsNullOrWhiteSpace(spelling))
             return Result.Failure("Replacement spelling cannot be empty.");
 
-        string trimmedOriginal = TrimString(original, MaxLength);
-        string trimmedSpelling = TrimString(spelling, MaxLength);
+        string trimmedOriginal = TrimString(original.Trim(), MaxLength);
+        string trimmedSpelling = TrimString(spelling.Trim(), MaxLength);
+        if (string.IsNullOrWhiteSpace(trimmedOriginal))
+            return Result.Failure("Original word cannot be empty.");
+        if (string.IsNullOrWhiteSpace(trimmedSpelling))
+            return Result.Failure("Replacement spelling cannot be empty.");
 
         if (HasConflictingEntry(entries, trimmedOriginal, caseSensitive, excludeId: id))
             return Result.Failure($"Another entry for '{trimmedOriginal}' already exists.");
@@ -155,7 +159,7 @@ public class DictionaryManager
         }
 
         List<DictionaryEntry> ordered = rawEntries
-            .Where(e => !string.IsNullOrEmpty(e.Original))
+            .Where(e => !string.IsNullOrWhiteSpace(e.Original))
             .OrderByDescending(e => e.Original.Length)
             .ToList();
 

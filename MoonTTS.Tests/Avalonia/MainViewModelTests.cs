@@ -20,11 +20,15 @@ namespace MoonTTS.Tests.Avalonia;
             - WindowCommands_WhenInvoked_DelegateToWindowService()
             - NavigateHistoryUp_WithoutHistoryManager_LeavesTextUnchanged()
             - NavigateHistoryUp_WithEmptyHistory_LeavesTextUnchanged()
+            - NavigateHistoryDown_BeforeAnyNavigateUp_LeavesTextUnchanged()
             - NavigateHistoryUpAndDown_WalksEntriesAndRestoresDraft()
             - NavigateHistoryUp_WhenTypingWhileBrowsing_UpdatesDraftAndResetsIndex()
             - NavigateHistoryUp_WhenHistoryChanges_ResetsNavigationIndex()
+            - Commands_WithNullSpeechPipeline_ReturnCleanlyWithoutThrowing()
             - PlayCommand_OnSuccess_ClearsTextHidesOnSynthAndCallsSpeakAsync()
             - PlayCommand_WhileInFlight_MarksSynthesizingAndClearsText()
+            - PlayCommand_WhenAlreadyLaunching_KeepsSynthesizingTrueOnSync()
+            - PlayCommand_WhenPaused_ResetsIsPausedToFalse()
             - PlayCommand_OnNoModelSelected_RestoresTextRevealsWindowAndShowsLocalizedStatus()
             - PlayCommand_OnCancelledMessage_LeavesTextEmptyAndDoesNotReportError()
             - PlayCommand_OnGenericFailure_RestoresTextRevealsWindowAndShowsError()
@@ -163,6 +167,24 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal("draft", _sut.TextToSpeak);
     }
 
+    /* Verifies initial NavigateHistoryDown before any NavigateHistoryUp leaves TextToSpeak unchanged */
+    [Fact]
+    public void NavigateHistoryDown_BeforeAnyNavigateUp_LeavesTextUnchanged()
+    {
+        // Arrange
+        _repo.HistoryEntries = new List<HistoryEntry>
+        {
+            CreateHistoryEntry("newest"),
+            CreateHistoryEntry("older")
+        };
+
+        // Act
+        _sut.NavigateHistoryDown();
+
+        // Assert
+        Assert.Equal(string.Empty, _sut.TextToSpeak);
+    }
+
     /* Verifies arrow-key navigation saves the draft, clamps at bounds, walks newest-to-oldest, and restores the draft */
     [Fact]
     public void NavigateHistoryUpAndDown_WalksEntriesAndRestoresDraft()
@@ -274,6 +296,26 @@ public sealed class MainViewModelTests : IDisposable
         };
     }
 
+    /* Verifies PlayCommand, StopCommand, and PauseResumeCommand return cleanly when no speech pipeline is injected */
+    [Fact]
+    public async Task Commands_WithNullSpeechPipeline_ReturnCleanlyWithoutThrowing()
+    {
+        // Arrange
+        var vm = new MainViewModel(speechPipeline: null, windowService: _windowService, historyManager: null);
+        vm.TextToSpeak = "hello";
+
+        // Act
+        await vm.PlayCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+        vm.StopCommand.Execute(null);
+        vm.PauseResumeCommand.Execute(null);
+
+        // Assert
+        Assert.Equal("hello", vm.TextToSpeak);
+        Assert.False(vm.IsSynthesizing);
+        Assert.False(vm.IsPaused);
+        Assert.Equal(0, _windowService.HideOnSynthCount);
+    }
+
     /* Verifies PlayCommand clears the input, invokes HideOnSynth and SpeakAsync, and clears IsSynthesizing on success */
     [Fact]
     public async Task PlayCommand_OnSuccess_ClearsTextHidesOnSynthAndCallsSpeakAsync()
@@ -323,6 +365,67 @@ public sealed class MainViewModelTests : IDisposable
         Assert.Equal(string.Empty, textInFlight);
         Assert.True(synthesizingInFlight);
         Assert.False(_sut.IsSynthesizing);
+    }
+
+    /* Verifies SyncPlaybackState keeps IsSynthesizing true while SpeakAsync is still launching even if pipeline IsSpeaking is false */
+    [Fact]
+    public async Task PlayCommand_WhenAlreadyLaunching_KeepsSynthesizingTrueOnSync()
+    {
+        // Arrange
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result<SpeechResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _speechPipeline.IsSpeaking = false;
+        _speechPipeline.OnSpeakAsync = (_, _, _) =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        _sut.TextToSpeak = "First sentence";
+
+        // Act
+        Task firstPlayTask = _sut.PlayCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TestTimeout);
+
+        /* Trigger SyncPlaybackState while _isLaunchingSpeech is true and pipeline IsSpeaking is false */
+        _sut.PauseResumeCommand.Execute(null);
+        bool synthesizingDuringSync = _sut.IsSynthesizing;
+
+        gate.SetResult(Result<SpeechResult>.Success(new SpeechResult()));
+        await firstPlayTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(synthesizingDuringSync);
+        Assert.False(_sut.IsSynthesizing);
+    }
+
+    /* Verifies PlayCommand clears IsPaused while launching new speech even before pipeline sync completes */
+    [Fact]
+    public async Task PlayCommand_WhenPaused_ResetsIsPausedToFalse()
+    {
+        // Arrange
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<Result<SpeechResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _speechPipeline.IsPaused = false;
+        _speechPipeline.OnSpeakAsync = (_, _, _) =>
+        {
+            started.TrySetResult();
+            return gate.Task;
+        };
+        _sut.IsPaused = true;
+        _sut.TextToSpeak = "Resume speaking";
+
+        // Act
+        Task playTask = _sut.PlayCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TestTimeout);
+
+        bool pausedInFlight = _sut.IsPaused;
+
+        gate.SetResult(Result<SpeechResult>.Success(new SpeechResult()));
+        await playTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.False(pausedInFlight);
+        Assert.False(_sut.IsPaused);
     }
 
     /* Verifies NoModelSelectedMessage restores TextToSpeak, reveals the window, and shows the localized message */
@@ -530,6 +633,9 @@ public sealed class MainViewModelTests : IDisposable
         /* Text passed to the most recent SpeakAsync call */
         public string? LastSpeakText { get; private set; }
 
+        /* Number of SpeakAsync calls */
+        public int SpeakAsyncCallCount { get; private set; }
+
         /* Number of Pause calls */
         public int PauseCount { get; private set; }
 
@@ -559,6 +665,7 @@ public sealed class MainViewModelTests : IDisposable
         /* Records the text and runs OnSpeakAsync when configured */
         public Task<Result<SpeechResult>> SpeakAsync(string text, SpeechOptions options, CancellationToken cancellationToken = default)
         {
+            SpeakAsyncCallCount++;
             LastSpeakText = text;
             return OnSpeakAsync != null
                 ? OnSpeakAsync(text, options, cancellationToken)

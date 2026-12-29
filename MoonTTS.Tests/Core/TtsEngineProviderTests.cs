@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using MoonTTS.Core.Services;
+using MoonTTS.Domain.Audio;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
@@ -21,9 +23,13 @@ namespace MoonTTS.Tests.Core;
             - GetEngineAsync_AfterTransientFactoryFailure_RetriesOnNextCall()
             - SetEngineAsync_WithAvailableEngine_ReplacesCurrentEngineAndRaisesOnEngineChanged()
             - SetEngineAsync_WhenReplacingEngine_DisposesPreviousEngineOffThread()
+            - SwitchModelAsync_WhenReplacingEngine_DisposesPreviousEngineOffThread()
             - SetEngineAsync_WithUnavailableNonUnselectedCandidate_DisposesCandidateAndKeepsActiveEngine()
             - SetEngineAsync_WithUnavailableEngineForUnselectedModel_Succeeds()
             - SetEngineAsync_WhenFactoryFails_ReturnsFailureAndKeepsActiveEngine()
+            - SetEngineAsync_WhenFactoryReturnsSuccessWithNullEngine_ReturnsFailureAndKeepsActiveEngine()
+            - SetEngineAsync_FromInitialEmptyEngine_DoesNotThrowAndActivatesRealEngine()
+            - SetEngineAsync_WhenPreviousEngineDisposeThrows_SucceedsAndKeepsNewEngine()
             - SwitchModelAsync_WithModelMissingFromRegistry_ReturnsFailureWithoutLoading()
             - SwitchModelAsync_WithModelNotDownloaded_ReturnsFailureWithoutLoading()
             - SwitchModelAsync_WithDownloadedModel_ActivatesEngineAndSavesActiveModel()
@@ -33,6 +39,7 @@ namespace MoonTTS.Tests.Core;
             - ReloadFromSettingsAsync_WithActiveModelInConfig_LoadsThatModel()
             - Dispose_WithActiveEngine_DisposesEngineAndIsIdempotent()
             - Dispose_WithoutLoadedEngine_DoesNotThrow()
+            - ThrowingDisposeEngine (Private Class)
 */
 
 /* Unit tests for TtsEngineProvider lazy loading, engine swapping, model switching and disposal */
@@ -257,6 +264,32 @@ public sealed class TtsEngineProviderTests : IDisposable
         Assert.Equal(KokoroV2, provider.CurrentModel);
     }
 
+    /* Verifies switching models disposes the previous engine off-thread and activates the new model */
+    [Fact]
+    public async Task SwitchModelAsync_WhenReplacingEngine_DisposesPreviousEngineOffThread()
+    {
+        // Arrange
+        var first = new FakeTtsEngine();
+        var second = new FakeTtsEngine();
+        var queue = new Queue<FakeTtsEngine>(new[] { first, second });
+        _factory.CreateHandler = (_, _) => Task.FromResult(Result<ITtsEngine>.Success(queue.Dequeue()));
+        var provider = CreateProvider();
+        var initialResult = await provider.SwitchModelAsync(KokoroV1).WaitAsync(Timeout);
+        Assert.True(initialResult.IsSuccess);
+
+        // Act
+        var result = await provider.SwitchModelAsync(KokoroV2).WaitAsync(Timeout);
+        await WaitUntilAsync(() => first.DisposeCount >= 1);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, first.DisposeCount);
+        Assert.Equal(0, second.DisposeCount);
+        Assert.Same(second, provider.CurrentEngine);
+        Assert.Equal(KokoroV2, provider.CurrentModel);
+        Assert.Equal(KokoroV2, _repo.AppConfig.ActiveModel);
+    }
+
     /* Verifies an unavailable candidate for a real model is disposed and the active engine is untouched */
     [Fact]
     public async Task SetEngineAsync_WithUnavailableNonUnselectedCandidate_DisposesCandidateAndKeepsActiveEngine()
@@ -276,6 +309,7 @@ public sealed class TtsEngineProviderTests : IDisposable
 
         // Assert
         Assert.True(result.IsFailure);
+        Assert.Equal($"Model '{KokoroV2}' was selected but files are not available or loaded.", result.ErrorMessage);
         Assert.Equal(1, candidate.DisposeCount);
         Assert.Equal(0, active.DisposeCount);
         Assert.Same(active, provider.CurrentEngine);
@@ -327,6 +361,77 @@ public sealed class TtsEngineProviderTests : IDisposable
         Assert.Equal(KokoroV1, provider.CurrentModel);
         Assert.Equal(0, active.DisposeCount);
         Assert.Equal(0, changedCount);
+    }
+
+    /* Verifies a factory returning Success(null) fails cleanly and leaves the active engine intact */
+    [Fact]
+    public async Task SetEngineAsync_WhenFactoryReturnsSuccessWithNullEngine_ReturnsFailureAndKeepsActiveEngine()
+    {
+        // Arrange
+        var active = new FakeTtsEngine();
+        int calls = 0;
+        _factory.CreateHandler = (_, _) => Interlocked.Increment(ref calls) == 1
+            ? Task.FromResult(Result<ITtsEngine>.Success(active))
+            : Task.FromResult(Result<ITtsEngine>.Success(null!));
+        var provider = CreateProvider();
+        await provider.SetEngineAsync(KokoroV1).WaitAsync(Timeout);
+        int changedCount = 0;
+        provider.OnEngineChanged += () => Interlocked.Increment(ref changedCount);
+
+        // Act
+        var result = await provider.SetEngineAsync(KokoroV2).WaitAsync(Timeout);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains($"Failed to load TTS engine '{KokoroV2}'", result.ErrorMessage);
+        Assert.Same(active, provider.CurrentEngine);
+        Assert.Equal(KokoroV1, provider.CurrentModel);
+        Assert.Equal(0, active.DisposeCount);
+        Assert.Equal(0, changedCount);
+    }
+
+    /* Verifies switching from the initial empty engine to a real engine succeeds without throwing */
+    [Fact]
+    public async Task SetEngineAsync_FromInitialEmptyEngine_DoesNotThrowAndActivatesRealEngine()
+    {
+        // Arrange
+        var provider = CreateProvider();
+        Assert.False(provider.CurrentEngine.IsAvailable);
+        var realEngine = new FakeTtsEngine();
+        _factory.CreateHandler = (_, _) => Task.FromResult(Result<ITtsEngine>.Success(realEngine));
+
+        // Act
+        var result = await provider.SetEngineAsync(KokoroV1).WaitAsync(Timeout);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Same(realEngine, provider.CurrentEngine);
+        Assert.Equal(KokoroV1, provider.CurrentModel);
+        Assert.Equal(0, realEngine.DisposeCount);
+    }
+
+    /* Verifies an exception thrown while disposing the previous engine does not fail the switch */
+    [Fact]
+    public async Task SetEngineAsync_WhenPreviousEngineDisposeThrows_SucceedsAndKeepsNewEngine()
+    {
+        // Arrange
+        var throwingEngine = new ThrowingDisposeEngine();
+        var nextEngine = new FakeTtsEngine();
+        var queue = new Queue<ITtsEngine>(new ITtsEngine[] { throwingEngine, nextEngine });
+        _factory.CreateHandler = (_, _) => Task.FromResult(Result<ITtsEngine>.Success(queue.Dequeue()));
+        var provider = CreateProvider();
+        await provider.SetEngineAsync(KokoroV1).WaitAsync(Timeout);
+
+        // Act
+        var result = await provider.SetEngineAsync(KokoroV2).WaitAsync(Timeout);
+        await WaitUntilAsync(() => throwingEngine.DisposeCount >= 1);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, throwingEngine.DisposeCount);
+        Assert.Same(nextEngine, provider.CurrentEngine);
+        Assert.Equal(KokoroV2, provider.CurrentModel);
+        Assert.Equal(0, nextEngine.DisposeCount);
     }
 
     /* Verifies a model unknown to the registry is rejected before any engine is created */
@@ -497,5 +602,53 @@ public sealed class TtsEngineProviderTests : IDisposable
 
         // Assert
         Assert.Null(exception);
+    }
+
+    /* Minimal ITtsEngine fake whose Dispose throws to exercise background disposal exception handling */
+    private sealed class ThrowingDisposeEngine : ITtsEngine
+    {
+        private int _disposeCount;
+
+        /* Audio format reported by the engine */
+        public AudioFormat OutputFormat => new(24000, 1, 16);
+
+        /* Always reports available so the provider activates it */
+        public bool IsAvailable => true;
+
+        /* Engine speech speed */
+        public float Speed { get; set; } = 1.0f;
+
+        /* Active voice identifier */
+        public string ActiveVoice { get; set; } = "af_heart";
+
+        /* Number of times Dispose was invoked */
+        public int DisposeCount => Volatile.Read(ref _disposeCount);
+
+        /* Returns an empty voice list */
+        public IReadOnlyList<VoiceInfo> ListVoices() => Array.Empty<VoiceInfo>();
+
+        /* Yields no audio chunks */
+        public async IAsyncEnumerable<ReadOnlyMemory<byte>> SynthesizeStreamAsync(
+            string text,
+            float? speedOverride = default,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        /* Returns an empty synthesis payload */
+        public Task<Result<byte[]>> SynthesizeAsync(
+            string text,
+            float? speedOverride = default,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result<byte[]>.Success(Array.Empty<byte>()));
+
+        /* Counts disposal and throws to simulate a failing worker shutdown */
+        public void Dispose()
+        {
+            Interlocked.Increment(ref _disposeCount);
+            throw new InvalidOperationException("Simulated engine dispose failure.");
+        }
     }
 }

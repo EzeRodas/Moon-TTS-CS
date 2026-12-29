@@ -1,5 +1,6 @@
 using MoonTTS.Core.Services;
 using MoonTTS.Domain.Common;
+using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Tests.Fakes;
 using Xunit;
@@ -16,6 +17,9 @@ namespace MoonTTS.Tests.Core;
             - IsModelDownloaded_WhenAnyRequiredFileIsMissing_ReturnsFalse()
             - IsModelDownloaded_WhenAllRequiredFilesExist_ReturnsTrue()
             - IsModelDownloaded_WithPathTraversalFileName_ReturnsFalse()
+            - IsModelDownloaded_WithBlankBackslashOrRootedFileName_ReturnsFalse(string unsafeFileName)
+            - IsModelDownloaded_WithLiteralUnsafeNameInsideEngineDir_ReturnsFalse(string unsafeFileName)
+            - IsModelDownloaded_WithRootedPathInsideEngineDir_ReturnsFalse()
             - IsModelDownloaded_WithEmptyDownloadFiles_ReturnsFalse()
             - DownloadModelAsync_WithUnknownModel_ReturnsFailureWithoutCallingDownloader()
             - DownloadModelAsync_WithKnownModel_CreatesEngineFolderAndForwardsArguments()
@@ -27,8 +31,12 @@ namespace MoonTTS.Tests.Core;
             - DeleteModel_WhenSharedFileUsedByAnotherDownloadedModel_PreservesSharedFileAndDeletesModelOnlyFiles()
             - DeleteModel_AfterOtherModelSharingFileIsNoLongerDownloaded_DeletesSharedFile()
             - DeleteModel_WithPathTraversalFileName_DoesNotDeleteOutsideModelsDirectory()
+            - DeleteModel_WithBlankBackslashOrRootedFileName_ReturnsFailureWithoutDeletingOutsideFiles(string unsafeFileName)
+            - DeleteModel_WithRootedTempFile_ReturnsFailureWithoutDeletingFile()
+            - DeleteModel_WhenDeletionThrows_ReturnsFailureWithErrorMessage()
             - CreateModel(string engineId, string modelName, params string[] fileNames) : ModelMetadata
             - CreateModelFile(ModelId modelId, string fileName, string content) : string
+            - ThrowingAvailableModelsRegistry (Private Class)
 */
 
 /* Unit tests for DownloadManager registry delegation, download coordination, and shared-file deletion */
@@ -179,6 +187,70 @@ public sealed class DownloadManagerTests : IDisposable
 
         string sentinelPath = Path.Combine(modelsDir, "outside.txt");
         File.WriteAllText(sentinelPath, "sentinel");
+
+        // Act
+        bool downloaded = _sut.IsModelDownloaded(model.Id);
+
+        // Assert
+        Assert.False(downloaded);
+    }
+
+    /* Verifies IsModelDownloaded rejects blank, whitespace, backslash, and rooted file keys */
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..\\evil.bin")]
+    [InlineData("/etc/passwd")]
+    public void IsModelDownloaded_WithBlankBackslashOrRootedFileName_ReturnsFalse(string unsafeFileName)
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "unsafe", unsafeFileName);
+        _registry.Models.Add(model);
+
+        string modelsDir = _settingsManager.GetModelsDirectory();
+        string engineDir = _settingsManager.GetModelDirectory(model.Id);
+        Directory.CreateDirectory(engineDir);
+        File.WriteAllText(Path.Combine(modelsDir, "evil.bin"), "sentinel");
+
+        // Act
+        bool downloaded = _sut.IsModelDownloaded(model.Id);
+
+        // Assert
+        Assert.False(downloaded);
+    }
+
+    /* Verifies IsModelDownloaded rejects whitespace and backslash names even when a literal file exists inside engineDir */
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("..\\evil.bin")]
+    public void IsModelDownloaded_WithLiteralUnsafeNameInsideEngineDir_ReturnsFalse(string unsafeFileName)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "unsafe-literal", unsafeFileName);
+        _registry.Models.Add(model);
+        string engineDir = _settingsManager.GetModelDirectory(model.Id);
+        Directory.CreateDirectory(engineDir);
+        File.WriteAllText(Path.Combine(engineDir, unsafeFileName), "sentinel");
+
+        // Act
+        bool downloaded = _sut.IsModelDownloaded(model.Id);
+
+        // Assert
+        Assert.False(downloaded);
+    }
+
+    /* Verifies IsModelDownloaded rejects rooted paths even when the file exists inside the engine directory */
+    [Fact]
+    public void IsModelDownloaded_WithRootedPathInsideEngineDir_ReturnsFalse()
+    {
+        // Arrange
+        var modelId = new ModelId("kokoro", "rooted-inside");
+        string insideFile = CreateModelFile(modelId, "inside.bin");
+        ModelMetadata model = CreateModel("kokoro", "rooted-inside", insideFile);
+        _registry.Models.Add(model);
 
         // Act
         bool downloaded = _sut.IsModelDownloaded(model.Id);
@@ -405,6 +477,71 @@ public sealed class DownloadManagerTests : IDisposable
         Assert.True(File.Exists(sentinelPath));
     }
 
+    /* Verifies DeleteModel rejects blank, whitespace, backslash, and rooted file keys without touching outside files */
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..\\evil.bin")]
+    [InlineData("/etc/passwd")]
+    public void DeleteModel_WithBlankBackslashOrRootedFileName_ReturnsFailureWithoutDeletingOutsideFiles(string unsafeFileName)
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "unsafe-delete", unsafeFileName);
+        _registry.Models.Add(model);
+
+        string modelsDir = _settingsManager.GetModelsDirectory();
+        string engineDir = _settingsManager.GetModelDirectory(model.Id);
+        Directory.CreateDirectory(engineDir);
+        string sentinelPath = Path.Combine(modelsDir, "evil.bin");
+        File.WriteAllText(sentinelPath, "sentinel");
+
+        // Act
+        Result result = _sut.DeleteModel(model.Id);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.True(File.Exists(sentinelPath));
+    }
+
+    /* Verifies DeleteModel rejects a rooted path pointing to an existing file outside the engine directory */
+    [Fact]
+    public void DeleteModel_WithRootedTempFile_ReturnsFailureWithoutDeletingFile()
+    {
+        // Arrange
+        string sentinelPath = Path.Combine(_pathProvider.RootDirectory, "rooted-sentinel.bin");
+        File.WriteAllText(sentinelPath, "sentinel");
+        ModelMetadata model = CreateModel("kokoro", "rooted-delete", sentinelPath);
+        _registry.Models.Add(model);
+        Directory.CreateDirectory(_settingsManager.GetModelDirectory(model.Id));
+
+        // Act
+        Result result = _sut.DeleteModel(model.Id);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.True(File.Exists(sentinelPath));
+    }
+
+    /* Verifies DeleteModel returns a formatted failure result when deleting files throws an exception */
+    [Fact]
+    public void DeleteModel_WhenDeletionThrows_ReturnsFailureWithErrorMessage()
+    {
+        // Arrange
+        ModelMetadata model = CreateModel("kokoro", "throwing", "model.onnx");
+        string modelFile = CreateModelFile(model.Id, "model.onnx");
+        var throwingRegistry = new ThrowingAvailableModelsRegistry(model, new IOException("disk error"));
+        var sut = new DownloadManager(throwingRegistry, _downloader, _settingsManager);
+
+        // Act
+        Result result = sut.DeleteModel(model.Id);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("Failed to delete model files:", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("disk error", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(modelFile));
+    }
+
     /* Creates a model metadata record with the specified engine, model name, and file keys */
     private static ModelMetadata CreateModel(string engineId, string modelName, params string[] fileNames)
     {
@@ -420,5 +557,39 @@ public sealed class DownloadManagerTests : IDisposable
         string filePath = Path.Combine(engineDir, fileName);
         File.WriteAllText(filePath, content);
         return filePath;
+    }
+
+    /* Registry fake that returns a single model metadata entry and throws when enumerating models for deletion */
+    private sealed class ThrowingAvailableModelsRegistry : IModelRegistry
+    {
+        private readonly ModelMetadata _model;
+        private readonly Exception _exception;
+
+        /* Initializes the registry fake with the target model and exception to raise */
+        public ThrowingAvailableModelsRegistry(ModelMetadata model, Exception exception)
+        {
+            _model = model;
+            _exception = exception;
+        }
+
+        /* Throws the configured exception to exercise DeleteModel's failure path */
+        public IEnumerable<ModelMetadata> GetAvailableModels() => throw _exception;
+
+        /* Returns an empty engine list */
+        public IReadOnlyList<EngineDescriptor> GetEngines() => Array.Empty<EngineDescriptor>();
+
+        /* Returns the configured model metadata when queried by matching id */
+        public ModelMetadata? GetModelMetadata(ModelId modelId) =>
+            modelId == _model.Id ? _model : null;
+
+        /* Returns the configured model metadata when queried by display id */
+        public ModelMetadata? FindModel(string query) =>
+            string.Equals(_model.Id.ToString(), query, StringComparison.OrdinalIgnoreCase) ? _model : null;
+
+        /* Returns null as no engines are registered */
+        public EngineDescriptor? GetEngine(string engineId) => null;
+
+        /* No-op refresh implementation */
+        public void Refresh() { }
     }
 }

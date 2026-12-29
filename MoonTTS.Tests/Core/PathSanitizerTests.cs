@@ -7,6 +7,7 @@ namespace MoonTTS.Tests.Core;
         - PathSanitizerTests (Class)
             - SanitizeFolderName_WithEmptyOrAllInvalidInput_ReturnsDefaultFallback(string input)
             - SanitizeFolderName_WithInvalidCharacters_ReplacesAndTrimsBoundaries()
+            - SanitizeFolderName_WithNullCharacter_ReplacesWithUnderscore()
             - SanitizeFolderName_WithReservedWindowsNames_AppendsProfileSuffix(string input, string expected)
             - SanitizeFolderName_WithNormalOrPrefixOfReservedName_PreservesName(string input)
             - SanitizeFolderName_WithConsecutiveInvalidChars_CollapsesUnderscores(string input, string expected)
@@ -45,7 +46,21 @@ public sealed class PathSanitizerTests
         Assert.Equal("my_bad_file_name", result);
     }
 
-    /* Verifies Windows reserved device names receive the _profile suffix case-insensitively */
+    /* Verifies the null character from Path.GetInvalidFileNameChars() is replaced with an underscore */
+    [Fact]
+    public void SanitizeFolderName_WithNullCharacter_ReplacesWithUnderscore()
+    {
+        // Arrange
+        string raw = "foo\0bar";
+
+        // Act
+        string result = PathSanitizer.SanitizeFolderName(raw);
+
+        // Assert
+        Assert.Equal("foo_bar", result);
+    }
+
+    /* Verifies all 22 Windows reserved device names receive the _profile suffix case-insensitively */
     [Theory]
     [InlineData("CON", "CON_profile")]
     [InlineData("con", "con_profile")]
@@ -53,6 +68,22 @@ public sealed class PathSanitizerTests
     [InlineData("AUX", "AUX_profile")]
     [InlineData("NUL", "NUL_profile")]
     [InlineData("COM1", "COM1_profile")]
+    [InlineData("COM2", "COM2_profile")]
+    [InlineData("COM3", "COM3_profile")]
+    [InlineData("COM4", "COM4_profile")]
+    [InlineData("COM5", "COM5_profile")]
+    [InlineData("COM6", "COM6_profile")]
+    [InlineData("COM7", "COM7_profile")]
+    [InlineData("COM8", "COM8_profile")]
+    [InlineData("COM9", "COM9_profile")]
+    [InlineData("LPT1", "LPT1_profile")]
+    [InlineData("LPT2", "LPT2_profile")]
+    [InlineData("LPT3", "LPT3_profile")]
+    [InlineData("LPT4", "LPT4_profile")]
+    [InlineData("LPT5", "LPT5_profile")]
+    [InlineData("LPT6", "LPT6_profile")]
+    [InlineData("LPT7", "LPT7_profile")]
+    [InlineData("LPT8", "LPT8_profile")]
     [InlineData("LPT9", "LPT9_profile")]
     public void SanitizeFolderName_WithReservedWindowsNames_AppendsProfileSuffix(string input, string expected)
     {

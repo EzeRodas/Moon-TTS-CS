@@ -69,16 +69,26 @@ public sealed class PlatformPathProviderTests
         // Arrange
         IPathProvider provider = new PlatformPathProvider(() => basePath, () => basePath);
 
-        // Act & Assert
-        Assert.True(provider.GetConfigDirectory().IsFailure);
-        Assert.True(provider.GetLogsDirectory().IsFailure);
-        Assert.True(provider.GetModelsDirectory().IsFailure);
-        Assert.True(provider.GetEnginesDirectory().IsFailure);
-        Assert.True(provider.GetHistoryDirectory().IsFailure);
-        Assert.True(provider.GetProfilesDirectory().IsFailure);
-        Assert.True(provider.GetLocalesDirectory().IsFailure);
-        Assert.False(string.IsNullOrWhiteSpace(provider.GetConfigDirectory().ErrorMessage));
-        Assert.False(string.IsNullOrWhiteSpace(provider.GetModelsDirectory().ErrorMessage));
+        // Act
+        var config = provider.GetConfigDirectory();
+        var logs = provider.GetLogsDirectory();
+        var models = provider.GetModelsDirectory();
+        var engines = provider.GetEnginesDirectory();
+        var history = provider.GetHistoryDirectory();
+        var profiles = provider.GetProfilesDirectory();
+        var locales = provider.GetLocalesDirectory();
+
+        // Assert
+        Assert.True(config.IsFailure);
+        Assert.True(logs.IsFailure);
+        Assert.True(models.IsFailure);
+        Assert.True(engines.IsFailure);
+        Assert.True(history.IsFailure);
+        Assert.True(profiles.IsFailure);
+        Assert.True(locales.IsFailure);
+        Assert.Contains("configuration", config.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("models", models.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("engines", engines.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     /* Verifies relative base directories are rejected as invalid paths */
@@ -98,6 +108,9 @@ public sealed class PlatformPathProviderTests
         Assert.True(models.IsFailure);
         Assert.True(engines.IsFailure);
         Assert.Contains("rooted", config.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("configuration", config.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("models", models.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("engines", engines.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     /* Verifies exceptions thrown by base-directory resolvers are captured in Result.Failure */
@@ -113,14 +126,21 @@ public sealed class PlatformPathProviderTests
         // Act
         var config = provider.GetConfigDirectory();
         var models = provider.GetModelsDirectory();
+        var engines = provider.GetEnginesDirectory();
 
         // Assert
         Assert.True(config.IsFailure);
         Assert.Same(expectedEx, config.Exception);
         Assert.Contains("Access denied.", config.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("configuration", config.ErrorMessage, StringComparison.OrdinalIgnoreCase);
 
         Assert.True(models.IsFailure);
         Assert.Same(expectedEx, models.Exception);
+        Assert.Contains("models", models.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        Assert.True(engines.IsFailure);
+        Assert.Same(expectedEx, engines.Exception);
+        Assert.Contains("engines", engines.ErrorMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     /* Verifies config subdirectories propagate the failure from GetConfigDirectory without masking it */
@@ -170,5 +190,30 @@ public sealed class PlatformPathProviderTests
         Assert.True(history.IsSuccess && Path.IsPathRooted(history.Value));
         Assert.True(profiles.IsSuccess && Path.IsPathRooted(profiles.Value));
         Assert.True(locales.IsSuccess && Path.IsPathRooted(locales.Value));
+
+        /* Read-only verification of Linux/POSIX XDG path resolution without mutating process env vars */
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsMacCatalyst())
+        {
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string? xdgConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            string expectedConfigBase = !string.IsNullOrEmpty(xdgConfig) && Path.IsPathRooted(xdgConfig)
+                ? xdgConfig
+                : Path.Combine(userProfile, ".config");
+            string? xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            string expectedDataBase = !string.IsNullOrEmpty(xdgData) && Path.IsPathRooted(xdgData)
+                ? xdgData
+                : Path.Combine(userProfile, ".local", "share");
+
+            string expectedConfigRoot = Path.Combine(expectedConfigBase, "Moon-TTS");
+            string expectedDataRoot = Path.Combine(expectedDataBase, "Moon-TTS");
+
+            Assert.Equal(expectedConfigRoot, config.Value);
+            Assert.Equal(Path.Combine(expectedConfigRoot, "logs"), logs.Value);
+            Assert.Equal(Path.Combine(expectedDataRoot, "models"), models.Value);
+            Assert.Equal(Path.Combine(expectedDataRoot, "engines"), engines.Value);
+            Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "history"), history.Value);
+            Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "profiles"), profiles.Value);
+            Assert.Equal(Path.Combine(expectedConfigRoot, "locales"), locales.Value);
+        }
     }
 }

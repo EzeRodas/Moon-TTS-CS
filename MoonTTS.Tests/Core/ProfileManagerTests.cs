@@ -22,6 +22,7 @@ namespace MoonTTS.Tests.Core;
             - CreateProfile_WithDuplicateNameCaseInsensitive_ReturnsFailure()
             - CreateProfile_WithValidName_CreatesSanitizedFolderSavesStoreAndFiresProfilesListChanged()
             - CreateProfile_WhenSanitizedFolderAlreadyExistsOnDisk_DisambiguatesWithCounter()
+            - CreateProfile_WhenFolderNameCollidesInMultipleProfiles_DisambiguatesWithNextCounter()
             - CreateProfile_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
             - SetActiveProfile_WithNullOrEmptyOrWhitespaceName_ReturnsFailure(string? name)
             - SetActiveProfile_WithUnknownName_ReturnsFailure()
@@ -32,7 +33,11 @@ namespace MoonTTS.Tests.Core;
             - RenameProfile_WithDuplicateNewNameCaseInsensitive_ReturnsFailure()
             - RenameProfile_WhenExactSameName_IsNoOpSuccess()
             - RenameProfile_NonActiveProfile_RenamesFolderOnDiskAndUpdatesStoreWithoutFiringActiveChanged()
+            - RenameProfile_WhenTargetFolderCollidesInMultipleProfiles_DisambiguatesWithNextCounter()
+            - RenameProfile_WhenTargetFolderAlreadyExistsOnDisk_DisambiguatesWithCounter()
             - RenameProfile_CaseOnlyRename_RenamesFolderOnDiskAndUpdatesName()
+            - RenameProfile_WhenOldFolderMissingOnDisk_CreatesNewFolder()
+            - RenameProfile_WithMultipleProfiles_LeavesOtherProfilesUnchanged()
             - RenameProfile_ActiveProfile_UpdatesActiveProfileNameAndFiresActiveProfileChanged()
             - RenameProfile_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
             - DeleteProfile_WithNullOrEmptyOrWhitespaceName_ReturnsFailure(string? name)
@@ -41,6 +46,7 @@ namespace MoonTTS.Tests.Core;
             - DeleteProfile_ActiveProfileWhenDefaultExists_FallsBackToDefaultAndFiresActiveProfileChanged()
             - DeleteProfile_ActiveProfileWhenNoDefaultExists_FallsBackToFirstRemainingAndFiresActiveProfileChanged()
             - DeleteProfile_LastRemainingProfile_RecreatesDefaultAsActiveAndFiresEvents()
+            - DeleteProfile_WhenFolderContainsNestedFiles_DeletesFolderRecursively()
             - DeleteProfile_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
 */
 
@@ -248,6 +254,33 @@ public sealed class ProfileManagerTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(GetProfilesDir(), "Gaming(1)")));
     }
 
+    /* Verifies CreateProfile disambiguates against multiple existing profile folder entries and increments sequentially */
+    [Fact]
+    public void CreateProfile_WhenFolderNameCollidesInMultipleProfiles_DisambiguatesWithNextCounter()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Default",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Default", FolderName = "Default" },
+                new() { Name = "WorkOne", FolderName = "Work" },
+                new() { Name = "WorkTwo", FolderName = "Work(1)" },
+                new() { Name = "WorkThree", FolderName = "Work(2)" }
+            }
+        };
+
+        // Act
+        var result = _sut.CreateProfile("Work");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        var created = _repo.ProfileData.Profiles.First(p => p.Name == "Work");
+        Assert.Equal("Work(3)", created.FolderName);
+        Assert.True(Directory.Exists(Path.Combine(GetProfilesDir(), "Work(3)")));
+    }
+
     /* Verifies CreateProfile fails and leaves the repository untouched when the path provider fails */
     [Fact]
     public void CreateProfile_WhenPathProviderFails_ReturnsFailureAndLeavesRepoUntouched()
@@ -438,6 +471,64 @@ public sealed class ProfileManagerTests : IDisposable
         Assert.Equal(1, listChangedCount);
     }
 
+    /* Verifies RenameProfile disambiguates against multiple existing profile folders and increments counter sequentially */
+    [Fact]
+    public void RenameProfile_WhenTargetFolderCollidesInMultipleProfiles_DisambiguatesWithNextCounter()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Default",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Default", FolderName = "Default" },
+                new() { Name = "Alpha", FolderName = "Alpha" },
+                new() { Name = "Beta", FolderName = "Work" },
+                new() { Name = "Gamma", FolderName = "Work(1)" },
+                new() { Name = "Delta", FolderName = "Work(2)" }
+            }
+        };
+
+        // Act
+        var result = _sut.RenameProfile("Alpha", "Work");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        var renamed = _repo.ProfileData.Profiles.First(p => p.Name == "Work");
+        Assert.Equal("Work(3)", renamed.FolderName);
+        Assert.True(Directory.Exists(Path.Combine(GetProfilesDir(), "Work(3)")));
+    }
+
+    /* Verifies RenameProfile disambiguates when an unrelated folder with the sanitized target name already exists on disk */
+    [Fact]
+    public void RenameProfile_WhenTargetFolderAlreadyExistsOnDisk_DisambiguatesWithCounter()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Default",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Default", FolderName = "Default" },
+                new() { Name = "Alpha", FolderName = "Alpha" }
+            }
+        };
+        string oldFolder = CreateProfileFolderOnDisk("Alpha");
+        string orphanFolder = CreateProfileFolderOnDisk("Work");
+        File.WriteAllText(Path.Combine(orphanFolder, "orphan.txt"), "keep");
+
+        // Act
+        var result = _sut.RenameProfile("Alpha", "Work");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.False(Directory.Exists(oldFolder));
+        Assert.True(File.Exists(Path.Combine(orphanFolder, "orphan.txt")));
+        var renamed = _repo.ProfileData.Profiles.First(p => p.Name == "Work");
+        Assert.Equal("Work(1)", renamed.FolderName);
+        Assert.True(Directory.Exists(Path.Combine(GetProfilesDir(), "Work(1)")));
+    }
+
     /* Verifies case-only rename ("gaming" -> "Gaming") updates the folder casing on disk and stored profile name */
     [Fact]
     public void RenameProfile_CaseOnlyRename_RenamesFolderOnDiskAndUpdatesName()
@@ -459,6 +550,67 @@ public sealed class ProfileManagerTests : IDisposable
         var updated = _repo.ProfileData.Profiles.FirstOrDefault(p => string.Equals(p.Name, "Gaming", StringComparison.Ordinal));
         Assert.NotNull(updated);
         Assert.Equal("Gaming", updated.FolderName);
+    }
+
+    /* Verifies RenameProfile creates the new folder on disk when the old folder does not exist */
+    [Fact]
+    public void RenameProfile_WhenOldFolderMissingOnDisk_CreatesNewFolder()
+    {
+        // Arrange
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "Default",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "Default", FolderName = "Default" },
+                new() { Name = "Ghost", FolderName = "Ghost" }
+            }
+        };
+        string newFolder = Path.Combine(GetProfilesDir(), "Created");
+        Assert.False(Directory.Exists(Path.Combine(GetProfilesDir(), "Ghost")));
+
+        // Act
+        var result = _sut.RenameProfile("Ghost", "Created");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.True(Directory.Exists(newFolder));
+        var updated = _repo.ProfileData.Profiles.First(p => p.Name == "Created");
+        Assert.Equal("Created", updated.FolderName);
+    }
+
+    /* Verifies RenameProfile updates only the targeted profile and leaves all other profiles unchanged */
+    [Fact]
+    public void RenameProfile_WithMultipleProfiles_LeavesOtherProfilesUnchanged()
+    {
+        // Arrange
+        var secondEntry = new HotkeyEntry { Id = Guid.NewGuid(), Hotkey = "Ctrl+Alt+S", Text = "Second" };
+        _repo.ProfileData = new ProfileDataStore
+        {
+            ActiveProfileName = "First",
+            Profiles = new List<HotkeyProfile>
+            {
+                new() { Name = "First", FolderName = "First" },
+                new() { Name = "Second", FolderName = "SecondFolder", Entries = new List<HotkeyEntry> { secondEntry } }
+            }
+        };
+        CreateProfileFolderOnDisk("First");
+
+        // Act
+        var result = _sut.RenameProfile("First", "RenamedFirst");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, _repo.ProfileData.Profiles.Count);
+
+        var renamed = _repo.ProfileData.Profiles[0];
+        Assert.Equal("RenamedFirst", renamed.Name);
+        Assert.Equal("RenamedFirst", renamed.FolderName);
+
+        var untouched = _repo.ProfileData.Profiles[1];
+        Assert.Equal("Second", untouched.Name);
+        Assert.Equal("SecondFolder", untouched.FolderName);
+        Assert.Single(untouched.Entries, e => e.Id == secondEntry.Id);
     }
 
     /* Verifies renaming the active profile updates ActiveProfileName and raises ActiveProfileChanged */
@@ -597,8 +749,10 @@ public sealed class ProfileManagerTests : IDisposable
 
         HotkeyProfile? activeChangedArg = null;
         HotkeyProfile? deletedArg = null;
+        int setActiveNotificationCount = 0;
         _sut.ActiveProfileChanged += p => activeChangedArg = p;
         _sut.ProfileDeleted += p => deletedArg = p;
+        _repo.HotkeysChanged += () => setActiveNotificationCount++;
 
         // Act
         var result = _sut.DeleteProfile("Gaming");
@@ -607,6 +761,7 @@ public sealed class ProfileManagerTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.False(Directory.Exists(gamingFolder));
         Assert.Equal("Default", _repo.ProfileData.ActiveProfileName);
+        Assert.Equal(1, setActiveNotificationCount);
         Assert.NotNull(activeChangedArg);
         Assert.Equal("Default", activeChangedArg.Name);
         Assert.NotNull(deletedArg);
@@ -631,7 +786,9 @@ public sealed class ProfileManagerTests : IDisposable
         string betaFolder = CreateProfileFolderOnDisk("Beta");
 
         HotkeyProfile? activeChangedArg = null;
+        int setActiveNotificationCount = 0;
         _sut.ActiveProfileChanged += p => activeChangedArg = p;
+        _repo.HotkeysChanged += () => setActiveNotificationCount++;
 
         // Act
         var result = _sut.DeleteProfile("Beta");
@@ -640,6 +797,7 @@ public sealed class ProfileManagerTests : IDisposable
         Assert.True(result.IsSuccess);
         Assert.False(Directory.Exists(betaFolder));
         Assert.Equal("Alpha", _repo.ProfileData.ActiveProfileName);
+        Assert.Equal(1, setActiveNotificationCount);
         Assert.NotNull(activeChangedArg);
         Assert.Equal("Alpha", activeChangedArg.Name);
         var remaining = Assert.Single(_repo.ProfileData.Profiles);
@@ -663,8 +821,10 @@ public sealed class ProfileManagerTests : IDisposable
 
         HotkeyProfile? deletedArg = null;
         HotkeyProfile? activeChangedArg = null;
+        int setActiveNotificationCount = 0;
         _sut.ProfileDeleted += p => deletedArg = p;
         _sut.ActiveProfileChanged += p => activeChangedArg = p;
+        _repo.HotkeysChanged += () => setActiveNotificationCount++;
 
         // Act
         var result = _sut.DeleteProfile("Solo");
@@ -679,8 +839,29 @@ public sealed class ProfileManagerTests : IDisposable
         Assert.Equal(ProfileManager.DefaultProfileName, recreated.Name);
         Assert.Equal(ProfileManager.DefaultProfileName, recreated.FolderName);
         Assert.Equal(ProfileManager.DefaultProfileName, _repo.ProfileData.ActiveProfileName);
+        Assert.Equal(1, setActiveNotificationCount);
         Assert.NotNull(activeChangedArg);
         Assert.Equal(ProfileManager.DefaultProfileName, activeChangedArg.Name);
+    }
+
+    /* Verifies DeleteProfile removes a profile folder recursively when it contains nested directories and files */
+    [Fact]
+    public void DeleteProfile_WhenFolderContainsNestedFiles_DeletesFolderRecursively()
+    {
+        // Arrange
+        _repo.ProfileData.Profiles.Add(new HotkeyProfile { Name = "Gaming", FolderName = "Gaming" });
+        string gamingFolder = CreateProfileFolderOnDisk("Gaming");
+        string nestedDir = Path.Combine(gamingFolder, "audio");
+        Directory.CreateDirectory(nestedDir);
+        File.WriteAllText(Path.Combine(nestedDir, "clip.wav"), "data");
+
+        // Act
+        var result = _sut.DeleteProfile("Gaming");
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.False(Directory.Exists(gamingFolder));
+        Assert.Single(_repo.ProfileData.Profiles, p => p.Name == "Default");
     }
 
     /* Verifies DeleteProfile fails and leaves repository untouched when path provider fails */

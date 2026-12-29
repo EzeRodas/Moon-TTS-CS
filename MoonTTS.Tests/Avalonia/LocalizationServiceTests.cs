@@ -21,10 +21,14 @@ namespace MoonTTS.Tests.Avalonia;
             - GetAvailableLanguages_WhenLocalesDirectoryMissing_ReturnsBuiltInLanguagesOnly()
             - GetAvailableLanguages_WhenPathProviderFails_ReturnsBuiltInLanguagesOnly()
             - GetAvailableLanguages_WithCustomPacksAndBuiltInDuplicates_DeduplicatesAndSortsAlphabetically()
+            - GetAvailableLanguages_WithReverseOrderCustomPacks_SortsAlphabeticallyAndResolvesDisplayNames()
             - GetAvailableLanguages_WithUnsafeFilenameInLocalesDir_IgnoresUnsafeLocaleFile()
             - SetLanguage_WithCustomOverride_UpdatesCurrentLanguageStringsAndRaisesEvent()
             - SetLanguage_WithNullWhitespaceAndBoundaryLengthCodes_LoadsExpectedCustomOverride(string? inputCode, string fileCode, string expectedCurrentLanguage)
+            - SetLanguage_WithNonExistentCustomCode_DoesNotThrowAndReturnsEnglishDefaults()
             - SetLanguage_WithMalformedCustomJson_DoesNotThrowAndFallsBackToDefaults()
+            - SetLanguage_WithExclusivelyLockedCustomFile_DoesNotThrowAndFallsBackToDefaults()
+            - SetLanguage_WithUnreadableCustomFile_DoesNotThrowAndFallsBackToDefaults()
             - SetLanguage_WithUnsafeOrTraversalLanguageCode_DoesNotReadOutsideLocalesDirectory(string unsafeCode)
             - SetLanguage_WithUnsafeLanguageCode_DoesNotPersistUnsafeCodeInCurrentLanguage()
 */
@@ -196,6 +200,31 @@ public sealed class LocalizationServiceTests : IDisposable
         Assert.Equal("fr", custom[1].Code);
     }
 
+    /* Verifies GetAvailableLanguages sorts reverse-ordered custom packs alphabetically by resolved native display name */
+    [Fact]
+    public void GetAvailableLanguages_WithReverseOrderCustomPacks_SortsAlphabeticallyAndResolvesDisplayNames()
+    {
+        // Arrange
+        WriteCustomLocale("zz.json", "{}");
+        WriteCustomLocale("fr.json", "{}");
+        WriteCustomLocale("de.json", "{}");
+
+        // Act
+        IReadOnlyList<LanguageOption> languages = _sut.GetAvailableLanguages();
+
+        // Assert
+        Assert.Equal(
+            new LanguageOption[]
+            {
+                new("en", "English"),
+                new("es", "Español"),
+                new("de", "Deutsch"),
+                new("fr", "Français"),
+                new("zz", "ZZ")
+            },
+            languages);
+    }
+
     /* Verifies GetAvailableLanguages ignores custom JSON files whose names fail IsSafeLanguageCode */
     [Fact]
     public void GetAvailableLanguages_WithUnsafeFilenameInLocalesDir_IgnoresUnsafeLocaleFile()
@@ -262,6 +291,24 @@ public sealed class LocalizationServiceTests : IDisposable
         Assert.Equal(marker, _sut.Strings.TrayOpen);
     }
 
+    /* Verifies SetLanguage with a non-existent custom code does not throw and falls back to English defaults */
+    [Fact]
+    public void SetLanguage_WithNonExistentCustomCode_DoesNotThrowAndReturnsEnglishDefaults()
+    {
+        // Arrange
+        int changedCount = 0;
+        _sut.LanguageChanged += () => changedCount++;
+
+        // Act
+        _sut.SetLanguage("xx");
+
+        // Assert
+        Assert.Equal("xx", _sut.CurrentLanguage);
+        Assert.Equal("Open Moon-TTS", _sut.Strings.TrayOpen);
+        Assert.Equal("Exit", _sut.Strings.TrayExit);
+        Assert.Equal(1, changedCount);
+    }
+
     /* Verifies malformed custom JSON falls back to default strings without throwing when AssetLoader is unavailable */
     [Fact]
     public void SetLanguage_WithMalformedCustomJson_DoesNotThrowAndFallsBackToDefaults()
@@ -276,6 +323,56 @@ public sealed class LocalizationServiceTests : IDisposable
 
         // Assert
         Assert.Equal("zz", _sut.CurrentLanguage);
+        Assert.Equal("Open Moon-TTS", _sut.Strings.TrayOpen);
+        Assert.Equal(1, changedCount);
+    }
+
+    /* Verifies an exclusively locked custom locale file triggers IOException fallback without throwing */
+    [Fact]
+    public void SetLanguage_WithExclusivelyLockedCustomFile_DoesNotThrowAndFallsBackToDefaults()
+    {
+        // Arrange
+        string path = WriteCustomLocale("lockedio.json", """{"TrayOpen":"SHOULD_NOT_LOAD"}""");
+        int changedCount = 0;
+        _sut.LanguageChanged += () => changedCount++;
+
+        using FileStream exclusiveLock = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        // Act
+        _sut.SetLanguage("lockedio");
+
+        // Assert
+        Assert.Equal("lockedio", _sut.CurrentLanguage);
+        Assert.Equal("Open Moon-TTS", _sut.Strings.TrayOpen);
+        Assert.Equal(1, changedCount);
+    }
+
+    /* Verifies an unreadable custom locale file triggers UnauthorizedAccessException fallback without throwing */
+    [Fact]
+    public void SetLanguage_WithUnreadableCustomFile_DoesNotThrowAndFallsBackToDefaults()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        // Arrange
+        string path = WriteCustomLocale("locked.json", """{"TrayOpen":"SHOULD_NOT_LOAD"}""");
+        int changedCount = 0;
+        _sut.LanguageChanged += () => changedCount++;
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            // Act
+            _sut.SetLanguage("locked");
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        // Assert
+        Assert.Equal("locked", _sut.CurrentLanguage);
         Assert.Equal("Open Moon-TTS", _sut.Strings.TrayOpen);
         Assert.Equal(1, changedCount);
     }
