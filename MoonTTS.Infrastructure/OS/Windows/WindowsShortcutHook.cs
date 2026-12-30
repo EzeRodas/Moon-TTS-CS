@@ -180,10 +180,12 @@ public class WindowsShortcutHook : IGlobalShortcutHook
         }
     }
 
-    /* Stops the Win32 message loop thread */
+    /* Stops the Win32 message loop thread and waits briefly for clean exit */
     public void Dispose()
     {
-        LibWin32.PostThreadMessage(_threadId, LibWin32.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        if (_threadId != 0)
+            LibWin32.PostThreadMessage(_threadId, LibWin32.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        _eventThread?.Join(500);
     }
     
     /* Native C code that Windows expects to talk to */

@@ -112,6 +112,7 @@
 
   "ModelNotInstalled": "Model not installed. For download please head to the advanced settings menu",
   "ModelSwitchFailed": "Model switch failed.",
+  "ModelDeleteFailed": "Failed to delete model files.",
   "ProfileSwitchFailed": "Failed to switch profile.",
   "ProfileRenameFailed": "Failed to rename profile.",
   "ProfileCreateFailed": "Failed to create profile.",

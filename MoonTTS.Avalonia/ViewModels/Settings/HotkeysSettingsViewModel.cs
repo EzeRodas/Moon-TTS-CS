@@ -144,14 +144,25 @@ public partial class HotkeysSettingsViewModel : ViewModelBase
         if (_profileManager == null)
             return;
 
-        AvailableProfiles.Clear();
-        foreach (var profile in _profileManager.GetProfiles())
-            AvailableProfiles.Add(profile);
+        bool prevLoading = _isLoading;
+        _isLoading = true;
+        try
+        {
+            /* Resolve active profile first so an empty store seeds Default before listing profiles */
+            var active = _profileManager.GetActiveProfile();
 
-        var active = _profileManager.GetActiveProfile();
-        SelectedProfile = AvailableProfiles.FirstOrDefault(p =>
-            string.Equals(p.Name, active.Name, StringComparison.OrdinalIgnoreCase))
-            ?? AvailableProfiles.FirstOrDefault();
+            AvailableProfiles.Clear();
+            foreach (var profile in _profileManager.GetProfiles())
+                AvailableProfiles.Add(profile);
+
+            SelectedProfile = AvailableProfiles.FirstOrDefault(p =>
+                string.Equals(p.Name, active.Name, StringComparison.OrdinalIgnoreCase))
+                ?? AvailableProfiles.FirstOrDefault();
+        }
+        finally
+        {
+            _isLoading = prevLoading;
+        }
     }
 
     /* Reloads the hotkey entries collection for the currently active profile */

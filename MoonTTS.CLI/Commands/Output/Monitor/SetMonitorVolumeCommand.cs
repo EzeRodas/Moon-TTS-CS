@@ -25,7 +25,12 @@ public static class SetMonitorVolumeCommand
             {
                 int vol = Math.Clamp(level.Value, 0, 100);
                 config.MonitorVolume = vol;
-                settingsManager.SaveAppConfig(config);
+                var saveResult = settingsManager.SaveAppConfig(config);
+                if (saveResult.IsFailure)
+                {
+                    Terminal.Error(saveResult.ErrorMessage ?? "Failed to save configuration.");
+                    return 1;
+                }
                 Terminal.Success($"Monitor audio volume set to: {vol}%");
             }
             else

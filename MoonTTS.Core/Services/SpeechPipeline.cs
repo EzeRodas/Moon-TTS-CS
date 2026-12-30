@@ -94,18 +94,20 @@ public class SpeechPipeline : ISpeechPipeline
 
         bool useQueue = options.EnablePlayback && _settingsManager.CurrentAppConfig.QueueSpeech;
         bool queueAcquired = false;
-        CancellationToken queueStopToken;
-        lock (_sessionLock)
-        {
-            queueStopToken = _queueCts.Token;
-        }
-
+        CancellationTokenSource? waitCts = null;
         if (useQueue)
         {
-            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, queueStopToken);
+            lock (_sessionLock)
+            {
+                waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _queueCts.Token);
+            }
+
             try
             {
-                await _queueLock.WaitAsync(waitCts.Token);
+                using (waitCts)
+                {
+                    await _queueLock.WaitAsync(waitCts.Token);
+                }
                 queueAcquired = true;
             }
             catch (OperationCanceledException)
@@ -348,12 +350,11 @@ public class SpeechPipeline : ISpeechPipeline
         }
         finally
         {
-            if (voiceOverridden)
-                engine.ActiveVoice = previousVoice!;
-
             bool changed = false;
+            bool shouldRestoreVoice;
             lock (_sessionLock)
             {
+                shouldRestoreVoice = voiceOverridden && (_activeCts == null || ReferenceEquals(_activeCts, sessionCts));
                 if (ReferenceEquals(_activeCts, sessionCts))
                 {
                     _activeCts = null;
@@ -362,6 +363,8 @@ public class SpeechPipeline : ISpeechPipeline
                     changed = true;
                 }
             }
+            if (shouldRestoreVoice)
+                engine.ActiveVoice = previousVoice!;
             sessionCts.Dispose();
             if (queueAcquired)
                 _queueLock.Release();

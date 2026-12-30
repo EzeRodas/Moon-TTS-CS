@@ -125,7 +125,7 @@ public static partial class TextSplitter
         if (SingleInitialOrAcronymRegex().IsMatch(upToDot))
             return true;
 
-        /* Rule 4: Structural title/honorific signature (1 uppercase + 0..2 lowercase + dot, e.g., Dr., Sr., Mme.) */
+        /* Rule 4: Structural title/honorific signature (1 uppercase + 1..2 lowercase + dot, e.g., Dr., Sr., Mme.) */
         if (TitleSignatureShortRegex().IsMatch(upToDot))
             return true;
 

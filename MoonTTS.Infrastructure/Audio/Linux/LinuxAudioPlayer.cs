@@ -20,8 +20,6 @@ namespace MoonTTS.Infrastructure.Audio;
 */
 public class LinuxAudioPlayer : IAudioPlayer
 {
-    private const string KeepCurrent = "__keep_current__";
-
     private readonly ILinuxAudioBackend _backend;
     
     private string? _primaryDeviceId = "-1";
@@ -51,14 +49,14 @@ public class LinuxAudioPlayer : IAudioPlayer
     /* Config */
     
     /* Sets audio outputs individually or both at the same time */
-    public Result SetOutputDevices(string? primaryDeviceId = KeepCurrent, string? monitorDeviceId = KeepCurrent)
+    public Result SetOutputDevices(string? primaryDeviceId = IAudioPlayer.KeepCurrent, string? monitorDeviceId = IAudioPlayer.KeepCurrent)
     {
         lock (_sessionLock)
         {
-            if (primaryDeviceId != KeepCurrent)
+            if (primaryDeviceId != IAudioPlayer.KeepCurrent)
                 _primaryDeviceId = !string.IsNullOrWhiteSpace(primaryDeviceId) ? primaryDeviceId : null;
             
-            if (monitorDeviceId != KeepCurrent)
+            if (monitorDeviceId != IAudioPlayer.KeepCurrent)
                 _monitorDeviceId = !string.IsNullOrWhiteSpace(monitorDeviceId) ? monitorDeviceId : null;
         }
         return Result.Success();

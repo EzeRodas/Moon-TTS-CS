@@ -2,7 +2,7 @@
 
 This guide explains how to add a new speech engine to Moon-TTS using the out-of-process IPC protocol. Moon-TTS never links engine code: an engine is a separate program (a *worker*) that the app starts and talks to over its stdin/stdout. Any language works, as long as it can read and write bytes on standard input and output.
 
-For the full wire specification see [`IPC-engine-model.md`](../../IPC-engine-model.md). This document is the practical, step-by-step version.
+For the full wire specification see [`IPC-engine-model.md`](../IPC-engine-model.md) and [Cross-Cutting IPC Architecture](../architecture/ipc-protocols.md). This document is the practical, step-by-step version.
 
 ---
 
@@ -173,11 +173,11 @@ Control payloads are UTF-8 JSON with **camelCase** property names. Audio payload
 ```
 `engineId` must match `engine.json`. `sampleRate`, `channels` and `bitDepth` must be positive, and `bitDepth` a multiple of 8.
 
-> **Use 16-bit PCM.** The host accepts other bit depths in the metadata, but playback (`pw-play`/`paplay` are started with `s16le`) and volume scaling currently assume 16-bit signed little-endian samples. Any sample rate and channel count are supported.
+> **Recommended format: 16-bit signed little-endian PCM.** The host dynamically resolves sample rate, channel count, and bit depth (8/16/24/32-bit PCM across `LinuxAudioStreamer`, `WindowsAudioPlayer`, `MacAudioPlayer`, and `SimdAudioProcessor`), with 16-bit signed little-endian as the standard default supported by all built-in workers and `AudioDsp`.
 
 **`LoadModel`**
 ```json
-{ "modelId": "small", "modelDirectory": "/home/me/.local/share/Moon-TTS/models/myengine", "files": ["small.onnx", "small.config.json"] }
+{ "modelId": "small", "modelDirectory": "~/.local/share/Moon-TTS/models/myengine", "files": ["small.onnx", "small.config.json"] }
 ```
 Build file paths as `modelDirectory` + file name. Reply `Error` (e.g. code `model_not_found`) if something is missing. A new `LoadModel` replaces the previous model.
 
@@ -206,7 +206,7 @@ Codes are free-form strings; the message is shown in the app.
 
 ### 6.1 In C#
 
-Reference the shared contract project (`MoonTTS.Engine.Protocol`) to get the framing, opcodes, DTOs and an AOT-safe JSON context. The Kokoro worker in `Engines/Kokoro/` is a complete reference; a minimal worker looks like this:
+Reference the shared contract project ([`MoonTTS.Engine.Protocol`](../modules/engine-protocol.md)) to inherit from `EngineWorkerBase` and launch via `EngineWorkerRunner.RunAsync` (which owns binary framing, serialized stdout writes, `Console.SetOut(Console.Error)`, background synthesis scheduling, and cancellation). See [`Engines/Kokoro/`](../modules/engines/kokoro.md), [`Engines/Kitten/`](../modules/engines/kitten.md), and [`Engines/Mbrola/`](../modules/engines/mbrola.md) for complete reference implementations; for low-level manual framing without `EngineWorkerBase`, a minimal synchronous loop looks like this:
 
 ```csharp
 using System.Text.Json;
@@ -284,7 +284,7 @@ Create the project next to the Kokoro one (`Engines/<Name>/`) and keep it out of
 
 ### 6.2 In another language
 
-Implement the framing from section 5.1 and the message table from section 5.2. The Python template in [`IPC-engine-model.md` §5](../../IPC-engine-model.md) is a complete, working starting point that runs unchanged against Moon-TTS. Remember to:
+Implement the framing from section 5.1 and the message table from section 5.2. The Python template in [`IPC-engine-model.md` §5](../IPC-engine-model.md) is a complete, working starting point that runs unchanged against Moon-TTS. Remember to:
 
 - open stdin/stdout in **binary** mode and flush after every frame;
 - read exactly 8 header bytes, then exactly `length` payload bytes;

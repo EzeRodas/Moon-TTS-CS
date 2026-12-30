@@ -38,17 +38,21 @@ namespace MoonTTS.Infrastructure.OS.MacOS;
 
 internal static class MacDynamicKeyMap
 {
+    private static readonly Lock _mapLock = new();
     private static Dictionary<string, uint>? _dynamicMap;
 
     /* Looks up the macOS virtual keycode for a normalized ShortcutCombo main key */
     public static bool TryGetKeyCode(string mainKey, out uint keyCode)
     {
-        if (_dynamicMap == null)
+        lock (_mapLock)
         {
-            BuildLayoutMap();
+            if (_dynamicMap == null)
+            {
+                BuildLayoutMap();
+            }
+
+            return _dynamicMap!.TryGetValue(mainKey.ToUpperInvariant(), out keyCode);
         }
-        
-        return _dynamicMap!.TryGetValue(mainKey.ToUpperInvariant(), out keyCode);
     }
 
     /* Builds the correct mapping for the user's layout */
@@ -146,11 +150,15 @@ internal static class MacDynamicKeyMap
             {"SPACE", 0x31}, {"RETURN", 0x24}, {"ENTER", 0x24}, {"TAB", 0x30},
             {"ESCAPE", 0x35}, {"ESC", 0x35}, {"BACKSPACE", 0x33}, {"DELETE", 0x75}, {"DEL", 0x75},
             {"INSERT", 0x72}, {"INS", 0x72},
-            {"HOME", 0x73}, {"END", 0x77}, {"PAGEUP", 0x74}, {"PAGEDOWN", 0x79},
-            {"LEFT", 0x7B}, {"LEFTARROW", 0x7B},
-            {"RIGHT", 0x7C}, {"RIGHTARROW", 0x7C},
-            {"DOWN", 0x7D}, {"DOWNARROW", 0x7D},
-            {"UP", 0x7E}, {"UPARROW", 0x7E}
+            {"HOME", 0x73}, {"END", 0x77},
+            {"PAGEUP", 0x74}, {"PAGE_UP", 0x74}, {"PGUP", 0x74},
+            {"PAGEDOWN", 0x79}, {"PAGE_DOWN", 0x79}, {"PGDN", 0x79},
+            {"LEFT", 0x7B}, {"LEFTARROW", 0x7B}, {"ARROWLEFT", 0x7B},
+            {"RIGHT", 0x7C}, {"RIGHTARROW", 0x7C}, {"ARROWRIGHT", 0x7C},
+            {"DOWN", 0x7D}, {"DOWNARROW", 0x7D}, {"ARROWDOWN", 0x7D},
+            {"UP", 0x7E}, {"UPARROW", 0x7E}, {"ARROWUP", 0x7E},
+            {"PLUS", 0x18}, {"ADD", 0x45},
+            {"MINUS", 0x1B}, {"SUBTRACT", 0x4E}
         };
 
         foreach (var kvp in staicKeys)

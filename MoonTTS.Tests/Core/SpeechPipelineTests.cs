@@ -1586,4 +1586,67 @@ public sealed class SpeechPipelineTests : IDisposable
         Assert.Equal(format, call.Format);
         Assert.Equal(payload.Length, result.Value.PcmBytes);
     }
+
+    /* Verifies a superseded SpeakAsync session does not overwrite the incoming session's ActiveVoice in finally */
+    [Fact]
+    public async Task SpeakAsync_SupersededSessionWithVoiceOverride_DoesNotClobberIncomingSessionVoice()
+    {
+        // Arrange
+        _engine.ActiveVoice = "base_voice";
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFirstExit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowSecondExit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int callCount = 0;
+
+        _engine.OnSynthesizeStreamAsync = (text, _, ct) =>
+        {
+            int n = Interlocked.Increment(ref callCount);
+            if (n == 1)
+            {
+                async IAsyncEnumerable<ReadOnlyMemory<byte>> First()
+                {
+                    firstStarted.TrySetResult();
+                    await allowFirstExit.Task;
+                    ct.ThrowIfCancellationRequested();
+                    yield return new byte[] { 1, 2 };
+                }
+                return First();
+            }
+            else
+            {
+                async IAsyncEnumerable<ReadOnlyMemory<byte>> Second()
+                {
+                    secondStarted.TrySetResult();
+                    await allowSecondExit.Task.WaitAsync(ct);
+                    yield return new byte[] { 3, 4 };
+                }
+                return Second();
+            }
+        };
+
+        // Act
+        Task<Result<SpeechResult>> firstTask = _pipeline.SpeakAsync(
+            "First",
+            new SpeechOptions { Voice = "voice_a", EnablePlayback = false, RecordHistory = false });
+        await firstStarted.Task.WaitAsync(TestTimeout);
+
+        Task<Result<SpeechResult>> secondTask = _pipeline.SpeakAsync(
+            "Second",
+            new SpeechOptions { Voice = "voice_b", EnablePlayback = false, RecordHistory = false });
+        await secondStarted.Task.WaitAsync(TestTimeout);
+
+        allowFirstExit.TrySetResult();
+        Result<SpeechResult> firstResult = await firstTask.WaitAsync(TestTimeout);
+
+        string voiceWhileSecondActive = _engine.ActiveVoice;
+
+        allowSecondExit.TrySetResult();
+        Result<SpeechResult> secondResult = await secondTask.WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(firstResult.IsFailure);
+        Assert.Equal("voice_b", voiceWhileSecondActive);
+        Assert.True(secondResult.IsSuccess);
+    }
 }

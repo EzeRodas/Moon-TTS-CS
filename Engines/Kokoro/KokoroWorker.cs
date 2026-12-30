@@ -11,7 +11,7 @@ namespace MoonTTS.Engine.Kokoro;
         - GetMetadata() : EngineMetadataMessage
         - ListVoices() : List<VoiceEntry>
         - LoadModelAsync(LoadModelRequest request) : Task
-        - WarmUpSynthesizer(KokoroWavSynthesizer synthesizer) : void
+        - WarmUpSynthesizerAsync(KokoroWavSynthesizer synthesizer) : Task
         - SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken) : Task
         - DisposeResources() : void
 */

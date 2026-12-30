@@ -304,7 +304,7 @@ public partial class EngineManagementViewModel : ViewModelBase
         else
         {
             AppLogger.Error("EngineManagementViewModel", $"Failed to delete model '{item.Model}': {res.ErrorMessage}", res.Exception);
-            _showStatus(res.ErrorMessage ?? "Failed to delete model files.");
+            _showStatus(res.ErrorMessage ?? L.Strings.ModelDeleteFailed);
         }
     }
 

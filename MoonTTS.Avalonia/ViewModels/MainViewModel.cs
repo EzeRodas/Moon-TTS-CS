@@ -66,7 +66,15 @@ public partial class MainViewModel : ViewModelBase
     {
         _historyManager = historyManager;
         if (_historyManager != null)
-            _historyManager.OnHistoryChanged += () => _historyIndex = -1;
+        {
+            _historyManager.OnHistoryChanged += () =>
+            {
+                if (Dispatcher.UIThread.CheckAccess())
+                    _historyIndex = -1;
+                else
+                    Dispatcher.UIThread.Post(() => _historyIndex = -1);
+            };
+        }
 
         _speechPipeline = speechPipeline;
         if (_speechPipeline != null)

@@ -11,13 +11,18 @@ public static class DisableMainOutputCommand
 {
     public static Command Build(IServiceProvider services)
     {
-        var command = new Command("disable", "Enables the primary audio output.");
+        var command = new Command("disable", "Disables the primary audio output.");
         command.SetAction((_) =>
         {
             var settingsManager = services.GetRequiredService<SettingsManager>();
             var config = settingsManager.CurrentAppConfig;
             config.EnablePrimaryPlayback = false;
-            settingsManager.SaveAppConfig(config);
+            var saveResult = settingsManager.SaveAppConfig(config);
+            if (saveResult.IsFailure)
+            {
+                Terminal.Error(saveResult.ErrorMessage ?? "Failed to save configuration.");
+                return 1;
+            }
             Terminal.Success("Main audio output disabled.");
             return 0;
         });

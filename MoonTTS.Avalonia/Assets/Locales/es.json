@@ -112,6 +112,7 @@
 
   "ModelNotInstalled": "Modelo no instalado. Para descargarlo diríjase al menú de configuración avanzada",
   "ModelSwitchFailed": "Error al cambiar de modelo.",
+  "ModelDeleteFailed": "Error al eliminar los archivos del modelo.",
   "ProfileSwitchFailed": "Error al cambiar de perfil.",
   "ProfileRenameFailed": "Error al renombrar el perfil.",
   "ProfileCreateFailed": "Error al crear el perfil.",

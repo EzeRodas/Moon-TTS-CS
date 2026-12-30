@@ -63,17 +63,24 @@ public class DaemonServer
         using var timerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _ = Task.Run(async () =>
         {
-            while (!timerCts.Token.IsCancellationRequested && !_stopRequested)
+            try
             {
-                await Task.Delay(5000, timerCts.Token);
-                long elapsedMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick);
-                if (elapsedMs >= IdleTimeout.TotalMilliseconds)
+                while (!timerCts.Token.IsCancellationRequested && !_stopRequested)
                 {
-                    _stopRequested = true;
-                    break;
+                    await Task.Delay(5000, timerCts.Token).ConfigureAwait(false);
+                    long elapsedMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick);
+                    if (elapsedMs >= IdleTimeout.TotalMilliseconds)
+                    {
+                        _stopRequested = true;
+                        break;
+                    }
                 }
             }
-        }, timerCts.Token);
+            catch (OperationCanceledException)
+            {
+                /* Normal shutdown of idle watchdog */
+            }
+        });
 
         while (!cancellationToken.IsCancellationRequested && !_stopRequested)
         {
@@ -192,9 +199,25 @@ public class DaemonServer
                 }
 
                 case DaemonIpcProtocol.ActionSynthesize:
-                default:
                     await HandleSynthesizeAsync(stream, request, cancellationToken).ConfigureAwait(false);
                     break;
+
+                default:
+                {
+                    var errorResponse = new DaemonResponse
+                    {
+                        Success = false,
+                        ErrorMessage = $"Unknown daemon action: '{request.Action}'."
+                    };
+                    byte[] errorJson =
+                        JsonSerializer.SerializeToUtf8Bytes(errorResponse, AppJsonContext.Default.DaemonResponse);
+                    await DaemonIpcProtocol.WriteFrameAsync(
+                        stream,
+                        DaemonOpcode.Response,
+                        errorJson,
+                        cancellationToken).ConfigureAwait(false);
+                    break;
+                }
             }
         }
     }
@@ -297,10 +320,17 @@ public class DaemonServer
             }
             catch (Exception ex)
             {
-                byte[] errorBytes = Encoding.UTF8.GetBytes(ex.Message);
-                await DaemonIpcProtocol
-                    .WriteFrameAsync(stream, DaemonOpcode.Error, errorBytes, CancellationToken.None)
-                    .ConfigureAwait(false);
+                try
+                {
+                    byte[] errorBytes = Encoding.UTF8.GetBytes(ex.Message);
+                    await DaemonIpcProtocol
+                        .WriteFrameAsync(stream, DaemonOpcode.Error, errorBytes, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    /* Client pipe is already disconnected */
+                }
             }
         }
         finally

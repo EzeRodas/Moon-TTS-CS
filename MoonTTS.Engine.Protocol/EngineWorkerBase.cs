@@ -13,14 +13,14 @@ namespace MoonTTS.Engine.Protocol;
         - SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken) : Task
         - HandleLoadModelFrameAsync(EngineFrame frame) : Task
         - StartSynthesis(EngineFrame frame) : Task
-        - RunSynthesisAsync(SynthesizeRequest request, CancellationToken cancellationToken) : Task
+        - RunSynthesisAsync(SynthesizeRequest request, CancellationTokenSource cts, CancellationToken cancellationToken) : Task
         - SendAsync(EngineOpcode opcode, ReadOnlyMemory<byte> payload) : Task
         - SendAudioChunkAsync(ReadOnlyMemory<byte> pcmBytes) : Task
         - SendJsonAsync<T>(EngineOpcode opcode, T message, JsonTypeInfo<T> typeInfo) : Task
         - SendErrorAsync(string code, string message) : Task
         - DisposeResources() : void
         - Dispose() : void
-        - EngineWorkerException(string code, string message)
+        - WorkerErrorException(string code, string message)
         - EngineWorkerRunner
             - RunAsync<TWorker>(Func<Stream, TWorker> factory) : Task<int>
 */
@@ -130,6 +130,12 @@ public abstract class EngineWorkerBase : IDisposable
     /* Decodes a LoadModel frame and delegates to the derived worker */
     private async Task HandleLoadModelFrameAsync(EngineFrame frame)
     {
+        if (_activeSynthesis is { IsCompleted: false })
+        {
+            await SendErrorAsync("busy", "Cannot load a model while synthesis is running.").ConfigureAwait(false);
+            return;
+        }
+
         LoadModelRequest request;
         try
         {
@@ -227,14 +233,26 @@ public abstract class EngineWorkerBase : IDisposable
     /* Writes one protocol frame to stdout under the write lock */
     protected async Task SendAsync(EngineOpcode opcode, ReadOnlyMemory<byte> payload)
     {
-        await _writeLock.WaitAsync().ConfigureAwait(false);
+        if (_disposed)
+            return;
+
         try
         {
-            await EngineIpcProtocol.WriteFrameAsync(_output, opcode, payload).ConfigureAwait(false);
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!_disposed)
+                await EngineIpcProtocol.WriteFrameAsync(_output, opcode, payload).ConfigureAwait(false);
         }
         finally
         {
-            _writeLock.Release();
+            try { _writeLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -266,6 +284,13 @@ public abstract class EngineWorkerBase : IDisposable
             _activeCts?.Cancel();
             _activeCts = null;
         }
+
+        Task? active = _activeSynthesis;
+        if (active != null && !active.IsCompleted)
+        {
+            try { active.Wait(TimeSpan.FromMilliseconds(500)); } catch { /* Best-effort drain on dispose */ }
+        }
+
         DisposeResources();
         _writeLock.Dispose();
         GC.SuppressFinalize(this);

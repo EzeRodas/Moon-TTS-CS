@@ -11,7 +11,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.2" />
   </ItemGroup>
 
-  <!-- Required by the source-generated COM interfaces of the Windows overlay helper and WinMM audio structs -->
+  <!-- Required by manual COM vtable calls in WindowsWindowOverlayHelper / WindowsAudioPlayer and CoreAudio pointer interop -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

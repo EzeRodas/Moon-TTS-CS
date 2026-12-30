@@ -749,6 +749,88 @@ public sealed class EngineWorkerBaseTests
         Assert.Equal(1, worker.DisposeResourcesCount);
     }
 
+    /* Verifies LoadModel is rejected with a busy error while a synthesis job is actively running */
+    [Fact]
+    public async Task HandleAsync_LoadModelWhileSynthesisActive_EmitsBusyError()
+    {
+        // Arrange
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        worker.SynthesizeHandler = async (_, ct, _) =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        };
+
+        var synthFrame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Hello", VoiceId = "v1", Speed = 1.0f },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+        var loadFrame = CreateJsonFrame(
+            EngineOpcode.LoadModel,
+            new LoadModelRequest { ModelId = "m1", ModelDirectory = "/tmp", Files = ["a.onnx"] },
+            EngineProtocolJsonContext.Default.LoadModelRequest);
+
+        await worker.HandleAsync(synthFrame);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Act
+        await worker.HandleAsync(loadFrame);
+        EngineFrame errorFrame = await capture.ReadNextFrameAsync();
+
+        release.TrySetResult();
+        await worker.WaitForIdleAsync();
+
+        // Assert
+        Assert.Equal(EngineOpcode.Error, errorFrame.Opcode);
+        var err = EngineIpcProtocol.ReadJson(errorFrame, EngineProtocolJsonContext.Default.EngineErrorMessage);
+        Assert.Equal("busy", err.Code);
+        Assert.Null(worker.LastLoadModelRequest);
+    }
+
+    /* Verifies Dispose cancels and drains an active synthesis without throwing ObjectDisposedException */
+    [Fact]
+    public async Task Dispose_WhileSynthesisActive_CancelsAndCompletesCleanly()
+    {
+        // Arrange
+        using var capture = new FrameCaptureStream();
+        var worker = new TestEngineWorker(capture);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        worker.SynthesizeHandler = async (_, ct, _) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult(true);
+                throw;
+            }
+        };
+
+        var synthFrame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Hello", VoiceId = "v1", Speed = 1.0f },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        await worker.HandleAsync(synthFrame);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Act
+        worker.Dispose();
+
+        // Assert
+        Assert.True(await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, worker.DisposeResourcesCount);
+    }
+
     /* Serializes a typed protocol message into an EngineFrame using source-generated JSON metadata */
     private static EngineFrame CreateJsonFrame<T>(
         EngineOpcode opcode,

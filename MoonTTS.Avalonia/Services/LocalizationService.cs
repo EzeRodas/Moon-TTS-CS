@@ -176,16 +176,19 @@ public sealed partial class LocalizationService : ObservableObject
             using FileStream stream = File.OpenRead(path);
             return JsonSerializer.Deserialize(stream, AppJsonContext.Default.UiStrings);
         }
-        catch (IOException)
+        catch (IOException ex)
         {
+            AppLogger.Warning("LocalizationService", $"Failed to read custom locale '{path}': {ex.Message}");
             return null;
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
+            AppLogger.Warning("LocalizationService", $"Access denied reading custom locale '{path}': {ex.Message}");
             return null;
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            AppLogger.Warning("LocalizationService", $"Malformed JSON in custom locale '{path}': {ex.Message}");
             return null;
         }
     }

@@ -94,6 +94,7 @@ public sealed class UiStrings
     public string CancelDownloadButton { get; set; } = "Cancel";
     public string RescanEnginesButton { get; set; } = "Rescan Engines";
     public string ModelDownloadFailed { get; set; } = "Model download failed.";
+    public string ModelDeleteFailed { get; set; } = "Failed to delete model files.";
     public string SizeTagFormat { get; set; } = "Size: {0} MB";
     public string RamUsageTagFormat { get; set; } = "Ram usage: {0} MB";
     public string CpuUsageTagFormat { get; set; } = "CPU usage: {0}";

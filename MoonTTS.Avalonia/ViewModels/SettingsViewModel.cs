@@ -369,7 +369,16 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
         if (!isDownloaded && SelectedModel != null && SelectedModel.Id == modelId)
         {
-            SelectedModel = AvailableModels.FirstOrDefault(m => m.IsUnselected) ?? ModelMetadata.Unselected;
+            bool prevLoading = _isLoading;
+            _isLoading = true;
+            try
+            {
+                SelectedModel = AvailableModels.FirstOrDefault(m => m.IsUnselected) ?? ModelMetadata.Unselected;
+            }
+            finally
+            {
+                _isLoading = prevLoading;
+            }
         }
     }
 

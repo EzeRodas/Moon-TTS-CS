@@ -17,7 +17,12 @@ public static class EnableMonitorOutputCommand
             var settingsManager = services.GetRequiredService<SettingsManager>();
             var config = settingsManager.CurrentAppConfig;
             config.EnableMonitorPlayback = true;
-            settingsManager.SaveAppConfig(config);
+            var saveResult = settingsManager.SaveAppConfig(config);
+            if (saveResult.IsFailure)
+            {
+                Terminal.Error(saveResult.ErrorMessage ?? "Failed to save configuration.");
+                return 1;
+            }
             Terminal.Success("Monitor audio output enabled.");
             return 0;
         });

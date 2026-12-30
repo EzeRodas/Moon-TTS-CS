@@ -471,9 +471,9 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         Assert.Equal("Profile 'Ghost' was not found.", _statusMessages[0]);
     }
 
-    /* Verifies LoadProfiles sets SelectedProfile to null when the repository profile list is empty */
+    /* Verifies LoadProfiles seeds and selects Default when the repository profile list is empty */
     [Fact]
-    public void LoadProfiles_WhenProfileListIsEmpty_SetsSelectedProfileNull()
+    public void LoadProfiles_WhenProfileListIsEmpty_SeedsAndSelectsDefaultProfile()
     {
         // Arrange
         _sut.Load();
@@ -484,8 +484,10 @@ public sealed class HotkeysSettingsViewModelTests : IDisposable
         _sut.LoadProfiles();
 
         // Assert
-        Assert.Empty(_sut.AvailableProfiles);
-        Assert.Null(_sut.SelectedProfile);
+        var seeded = Assert.Single(_sut.AvailableProfiles);
+        Assert.Equal("Default", seeded.Name);
+        Assert.NotNull(_sut.SelectedProfile);
+        Assert.Equal("Default", _sut.SelectedProfile.Name);
     }
 
     /* Verifies LoadProfiles falls back to the first profile when ActiveProfileName does not match any profile */

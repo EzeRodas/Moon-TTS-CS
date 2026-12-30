@@ -259,7 +259,7 @@ public class WaylandShortcutHook : IGlobalShortcutHook
     /* Strips the trigger suffix from a portal shortcut ID before notifying listeners */
     private static string ExtractLogicalShortcutId(string portalShortcutId)
     {
-        int sepIndex = portalShortcutId.IndexOf(TriggerSeparator, StringComparison.Ordinal);
+        int sepIndex = portalShortcutId.LastIndexOf(TriggerSeparator, StringComparison.Ordinal);
         return sepIndex >= 0 ? portalShortcutId[..sepIndex] : portalShortcutId;
     }
     

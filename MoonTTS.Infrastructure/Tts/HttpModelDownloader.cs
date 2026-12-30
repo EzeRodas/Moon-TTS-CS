@@ -170,6 +170,7 @@ public class HttpModelDownloader : IModelDownloader
         CancellationToken cancellationToken)
     {
         bool rangeResetPerformed = false;
+        long reportedForThisFile = 0;
 
         for (int attempt = 1; attempt <= MaxRetryAttempts; attempt++)
         {
@@ -192,6 +193,11 @@ public class HttpModelDownloader : IModelDownloader
                     && !rangeResetPerformed)
                 {
                     CleanUpTempFile(tempFilePath);
+                    if (reportedForThisFile > 0)
+                    {
+                        addDownloaded(-reportedForThisFile);
+                        reportedForThisFile = 0;
+                    }
                     rangeResetPerformed = true;
                     attempt--;
                     continue;
@@ -213,8 +219,17 @@ public class HttpModelDownloader : IModelDownloader
                 }
 
                 bool isResuming = existingPartLength > 0 && response.StatusCode == HttpStatusCode.PartialContent;
-                if (isResuming && attempt == 1)
+                if (isResuming && reportedForThisFile == 0)
+                {
                     addDownloaded(existingPartLength);
+                    reportedForThisFile = existingPartLength;
+                }
+                else if (!isResuming && reportedForThisFile > 0)
+                {
+                    /* Server restarted from byte 0 (200 OK instead of 206); roll back prior progress for this file */
+                    addDownloaded(-reportedForThisFile);
+                    reportedForThisFile = 0;
+                }
 
                 FileMode fileMode = isResuming ? FileMode.Append : FileMode.Create;
                 long bytesReadThisResponse = 0;
@@ -235,6 +250,7 @@ public class HttpModelDownloader : IModelDownloader
                     {
                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
                         bytesReadThisResponse += bytesRead;
+                        reportedForThisFile += bytesRead;
                         addDownloaded(bytesRead);
 
                         if (progress != null && totalExpectedBytes > 0)

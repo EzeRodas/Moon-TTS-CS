@@ -624,11 +624,8 @@ public class WindowsAudioPlayer : IAudioPlayer
         var destSpan = new Span<byte>((void*)dataPtr, pcmSlice.Length);
         pcmSlice.CopyTo(destSpan);
 
-        if (target.BitDepth == 16)
-        {
-            float liveVolume = target.VolumeProvider();
-            SimdAudioProcessor.ScaleVolumeInPlace(destSpan, liveVolume);
-        }
+        float liveVolume = target.VolumeProvider();
+        SimdAudioProcessor.ScaleVolumeInPlace(destSpan, liveVolume, (short)target.BitDepth);
 
         return LibWasapi.RenderClientReleaseBuffer(target.RenderClient, (uint)frames, 0);
     }

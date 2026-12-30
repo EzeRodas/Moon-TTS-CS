@@ -174,12 +174,16 @@ public class MacAudioPlayer : IAudioPlayer
             }
 
             var results = await Task.WhenAll(tasks);
+            int succeeded = 0;
+            Result? firstFailure = null;
             foreach (var res in results)
             {
-                if (res.IsFailure)
-                    return res;
+                if (res.IsSuccess)
+                    succeeded++;
+                else
+                    firstFailure ??= res;
             }
-            return Result.Success();
+            return succeeded > 0 ? Result.Success() : (firstFailure ?? Result.Failure("All macOS audio outputs failed."));
         }
         catch (OperationCanceledException)
         {
@@ -224,11 +228,15 @@ public class MacAudioPlayer : IAudioPlayer
         int bytesPerSample = Math.Max(1, format.BitDepth / 8);
         uint bytesPerFrame = (uint)(bytesPerSample * channels);
 
+        uint formatFlags = format.BitDepth == 8
+            ? MacCoreAudioApi.kAudioFormatFlagIsPacked
+            : MacCoreAudioApi.kAudioFormatFlagIsSignedInteger | MacCoreAudioApi.kAudioFormatFlagIsPacked;
+
         var asbd = new MacCoreAudioApi.AudioStreamBasicDescription
         {
             mSampleRate = format.SampleRate,
             mFormatID = MacCoreAudioApi.kAudioFormatLinearPCM,
-            mFormatFlags = MacCoreAudioApi.kAudioFormatFlagIsSignedInteger | MacCoreAudioApi.kAudioFormatFlagIsPacked,
+            mFormatFlags = formatFlags,
             mBytesPerPacket = bytesPerFrame,
             mFramesPerPacket = 1,
             mBytesPerFrame = bytesPerFrame,
@@ -292,8 +300,13 @@ public class MacAudioPlayer : IAudioPlayer
                 aqBuf->mAudioDataByteSize = (uint)pcmBytes.Length;
             }
 
-            MacCoreAudioApi.AudioQueueEnqueueBuffer(queue, bufferPtr, 0, IntPtr.Zero);
-            MacCoreAudioApi.AudioQueueStart(queue, IntPtr.Zero);
+            int enqueueStatus = MacCoreAudioApi.AudioQueueEnqueueBuffer(queue, bufferPtr, 0, IntPtr.Zero);
+            if (enqueueStatus != 0)
+                return Result.Failure($"Failed to enqueue AudioQueue buffer (OSStatus {enqueueStatus}).");
+
+            int startStatus = MacCoreAudioApi.AudioQueueStart(queue, IntPtr.Zero);
+            if (startStatus != 0)
+                return Result.Failure($"Failed to start AudioQueue (OSStatus {startStatus}).");
 
             using var reg = token.Register(() => tcs.TrySetCanceled(token));
             return await tcs.Task.ConfigureAwait(false);

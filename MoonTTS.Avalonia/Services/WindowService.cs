@@ -329,6 +329,7 @@ public class WindowService : IWindowService
         _mainWindow.IsExiting = true;
         _mainWindow.Close();
 
+        (_overlayHelper as IDisposable)?.Dispose();
         _desktop.Shutdown();
     }
 

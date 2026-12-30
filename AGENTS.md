@@ -43,7 +43,7 @@
 - Comment every function.
 - When refactoring a function, lookup where it's used in other placesof the code to make sure its calls and adjacent logic also makes sense.
 - Use relevant skills like dotnet, advanced dotnet, improved architecture, and thermo-nuclear code to improve the quality of the code provided.
-- After each structural change, modify MoonTTS.md to better reflect the current state of the project.
+- **Keep Documentation Synchronized:** Whenever any code, behavior, contract, CLI command, configuration, or architecture changes, update the affected documentation under `docs/` (module docs, `docs/architecture/`, `docs/guides/`, `docs/testing.md`) and `MoonTTS.md` so they accurately reflect the code. Always use relative Markdown links (never hardcoded local paths or `file://` URIs).
 
 ### Ask First
 - Before adding new third-party production dependency.
@@ -60,4 +60,4 @@
 - `/Moon-TTS-CS/MoonTTS.Domain`: Domain entities, interfaces and objects of the project.
 - `/Moon-TTS-CS/MoonTTS.Core`: Main logic of the program and enviroment agnostic code.
 - `/Moon-TTS-CS/MoonTTS.Infrastructure`: Everything that needs to interact with either the OS or a third party dependency.
-- For the whole project description refer to 'MoonTTS.md', make sure to fully read it andunderstand the structure before attempting changes.
+- For the whole project description refer to `MoonTTS.md` and `docs/README.md`, make sure to fully read the relevant docs and understand the structure before attempting changes.
