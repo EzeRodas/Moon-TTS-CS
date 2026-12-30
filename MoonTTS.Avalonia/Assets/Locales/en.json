@@ -45,6 +45,8 @@
 
   "GeneralSettingsTitle": "General Settings",
   "GeneralSettingsDesc": "Configure startup display and window behavior.",
+  "DarkModeLabel": "Dark Mode",
+  "ToggleThemeTooltip": "Switch between Light and Dark mode",
   "LanguageLabel": "Language",
   "AlwaysOnTopCheck": "Keep HUD always on top of other windows, including fullscreen and borderless apps",
   "HideOnSynthCheck": "Hide HUD automatically when speech begins",

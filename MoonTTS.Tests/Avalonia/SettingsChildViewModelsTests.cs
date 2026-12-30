@@ -1,3 +1,4 @@
+using Avalonia.Styling;
 using MoonTTS.Avalonia.Services;
 using MoonTTS.Avalonia.ViewModels.Settings;
 using MoonTTS.Core.Services;
@@ -12,9 +13,13 @@ namespace MoonTTS.Tests.Avalonia;
 /* File Structure:
         - SettingsChildViewModelsTests (Class)
             - FakeOsShellService (Class)
+            - FakeThemeService (Class)
             - Dispose() : void
             - OsShellService_OpenDirectory_RejectsEmptyOrWhitespacePath()
+            - ThemeService_ResolveVariant_MapsPreferencesToExpectedVariants()
             - GeneralSettingsViewModel_LoadApplyAndAlwaysOnTop_DelegatesCleanly()
+            - GeneralSettingsViewModel_ThemeLoadPreservesSystemUntilToggled_AndPersistsManualOverride()
+            - GeneralSettingsViewModel_ThemeLoad_ExplicitModesOverrideSystemDefault()
             - GeneralSettingsViewModel_OpenLogsFolderCommand_DelegatesAndReportsFailure()
             - AudioSettingsViewModel_LoadApplyAndSyncLiveOutputs_RespectsEnableToggles()
             - EngineSettingsViewModel_DownloadStateAndUnloadBeforeDelete_UpdatesSelection()
@@ -45,6 +50,45 @@ public sealed class SettingsChildViewModelsTests : IDisposable
             LastOpenedPath = directoryPath;
             return ResultToReturn;
         }
+    }
+
+    /* Test double recording theme inspection and switches without requiring an Avalonia Application instance */
+    private sealed class FakeThemeService : IThemeService
+    {
+        public bool IsDarkTheme { get; set; }
+        public List<string?> AppliedThemes { get; } = new();
+
+        public void ApplyTheme(string? themeMode)
+        {
+            AppliedThemes.Add(themeMode);
+            if (string.Equals(themeMode, "Dark", StringComparison.OrdinalIgnoreCase))
+                IsDarkTheme = true;
+            else if (string.Equals(themeMode, "Light", StringComparison.OrdinalIgnoreCase))
+                IsDarkTheme = false;
+        }
+    }
+
+    /* Verifies ThemeService.ResolveVariant maps Light, Dark, System, and invalid values cleanly */
+    [Theory]
+    [InlineData("Dark", "Dark")]
+    [InlineData("dark", "Dark")]
+    [InlineData("Light", "Light")]
+    [InlineData("light", "Light")]
+    [InlineData("System", "Default")]
+    [InlineData("", "Default")]
+    [InlineData(null, "Default")]
+    [InlineData("unknown", "Default")]
+    public void ThemeService_ResolveVariant_MapsPreferencesToExpectedVariants(string? input, string expectedKey)
+    {
+        ThemeVariant resolved = ThemeService.ResolveVariant(input);
+        ThemeVariant expected = expectedKey switch
+        {
+            "Dark" => ThemeVariant.Dark,
+            "Light" => ThemeVariant.Light,
+            _ => ThemeVariant.Default
+        };
+
+        Assert.Equal(expected, resolved);
     }
 
     /* Verifies OsShellService rejects empty or whitespace paths cleanly with Result.Failure */
@@ -105,6 +149,77 @@ public sealed class SettingsChildViewModelsTests : IDisposable
         Assert.False(target.QueueSpeech);
         Assert.True(target.RememberPosition);
         Assert.Equal("en", target.Language);
+    }
+
+    /* Verifies GeneralSettingsViewModel keeps System theme until toggled, then applies and persists Light/Dark */
+    [Fact]
+    public void GeneralSettingsViewModel_ThemeLoadPreservesSystemUntilToggled_AndPersistsManualOverride()
+    {
+        bool isLoading = true;
+        int autoSaveCalls = 0;
+        var fakeTheme = new FakeThemeService { IsDarkTheme = true };
+        var vm = new GeneralSettingsViewModel(
+            windowService: null,
+            osShellService: new FakeOsShellService(),
+            autoSave: () => autoSaveCalls++,
+            showStatus: _ => { },
+            isLoading: () => isLoading,
+            themeService: fakeTheme);
+
+        vm.Load(new AppConfig { Theme = "System" });
+        Assert.True(vm.IsDarkTheme);
+        Assert.Empty(fakeTheme.AppliedThemes);
+        Assert.Equal(0, autoSaveCalls);
+
+        /* Editing an unrelated setting must not overwrite "System" */
+        isLoading = false;
+        vm.QueueSpeech = true;
+        var unchangedThemeTarget = new AppConfig();
+        vm.ApplyTo(unchangedThemeTarget);
+        Assert.Equal("System", unchangedThemeTarget.Theme);
+        Assert.Empty(fakeTheme.AppliedThemes);
+
+        /* Toggling to Light applies and persists "Light" */
+        vm.IsDarkTheme = false;
+        var lightTarget = new AppConfig();
+        vm.ApplyTo(lightTarget);
+        Assert.Equal("Light", lightTarget.Theme);
+        Assert.Equal(new string?[] { "Light" }, fakeTheme.AppliedThemes);
+
+        /* Toggling back to Dark applies and persists "Dark" */
+        vm.IsDarkTheme = true;
+        var darkTarget = new AppConfig();
+        vm.ApplyTo(darkTarget);
+        Assert.Equal("Dark", darkTarget.Theme);
+        Assert.Equal(new string?[] { "Light", "Dark" }, fakeTheme.AppliedThemes);
+        Assert.True(autoSaveCalls >= 3);
+    }
+
+    /* Verifies explicit Light and Dark config values take precedence over the active system theme on Load */
+    [Theory]
+    [InlineData("Light", true, false, "Light")]
+    [InlineData("Dark", false, true, "Dark")]
+    public void GeneralSettingsViewModel_ThemeLoad_ExplicitModesOverrideSystemDefault(
+        string savedTheme,
+        bool systemIsDark,
+        bool expectedToggle,
+        string expectedApplied)
+    {
+        var fakeTheme = new FakeThemeService { IsDarkTheme = systemIsDark };
+        var vm = new GeneralSettingsViewModel(
+            windowService: null,
+            osShellService: new FakeOsShellService(),
+            autoSave: () => { },
+            showStatus: _ => { },
+            isLoading: () => true,
+            themeService: fakeTheme);
+
+        vm.Load(new AppConfig { Theme = savedTheme });
+
+        Assert.Equal(expectedToggle, vm.IsDarkTheme);
+        var target = new AppConfig();
+        vm.ApplyTo(target);
+        Assert.Equal(expectedApplied, target.Theme);
     }
 
     /* Verifies GeneralSettingsViewModel.OpenLogsFolderCommand delegates to IOsShellService and surfaces errors */

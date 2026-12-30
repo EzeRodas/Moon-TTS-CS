@@ -18,7 +18,6 @@
         CanResize="False"
         ShowInTaskbar="False"
         Topmost="True"
-        RequestedThemeVariant="Default"
         Width="320"
         Height="520">
 
@@ -162,14 +161,14 @@
         <!-- =============================================================== -->
         <!-- VIEW 2: 2-COLUMN ADVANCED DASHBOARD (Visible when IsAdvancedView)-->
         <!-- =============================================================== -->
-        <Border Classes="main-card" IsVisible="{Binding IsAdvancedView}" ClipToBounds="True">
+        <Border Classes="main-card" IsVisible="{Binding IsAdvancedView}">
             <Border.BoxShadow>
                 <BoxShadows>0 15 35 0 #35000000</BoxShadows>
             </Border.BoxShadow>
 
-            <Grid ColumnDefinitions="210,*">
+            <Grid ColumnDefinitions="210,1,*">
                 <!-- Left Sidebar -->
-                <Border Grid.Column="0" Background="{DynamicResource BackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0" Padding="16">
+                <Border Grid.Column="0" Background="{DynamicResource BackgroundBrush}" CornerRadius="19,0,0,19" Padding="16">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Bottom" Spacing="8">
                             <Button Content="{Binding L.Strings.BackToQuickSettings}" Command="{Binding SwitchToQuickCommand}"
@@ -195,8 +194,11 @@
                     </DockPanel>
                 </Border>
 
+                <!-- Vertical Sidebar Divider -->
+                <Border Grid.Column="1" Background="{DynamicResource BorderBrush}"/>
+
                 <!-- Right Content Area -->
-                <Border Grid.Column="1" Padding="24" Background="{DynamicResource SurfaceBrush}">
+                <Border Grid.Column="2" Padding="24">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <Panel>
                             <tabs:GeneralSettingsTab DataContext="{Binding General}"

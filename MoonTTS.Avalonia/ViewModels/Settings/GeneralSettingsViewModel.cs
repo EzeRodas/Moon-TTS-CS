@@ -10,11 +10,13 @@ using MoonTTS.Domain.Entities;
 namespace MoonTTS.Avalonia.ViewModels.Settings;
 
 /* File Structure:
-        - GeneralSettingsViewModel(IWindowService?, IOsShellService?, Action, Action<string>, Func<bool>)
+        - GeneralSettingsViewModel(IWindowService?, IOsShellService?, Action, Action<string>, Func<bool>, IThemeService?)
         - IsLinux : bool
         - LoadLanguages() : void
         - Load(AppConfig) : void
         - ApplyTo(AppConfig) : void
+        - NormalizeThemePreference(string?) : string
+        - OnIsDarkThemeChanged(bool) : void
         - OnSelectedLanguageChanged(LanguageOption?) : void
         - OnAlwaysOnTopChanged(bool) : void
         - OpenLogsFolder() : void
@@ -25,9 +27,13 @@ public partial class GeneralSettingsViewModel : ViewModelBase
 {
     private readonly IWindowService? _windowService;
     private readonly IOsShellService? _osShellService;
+    private readonly IThemeService? _themeService;
     private readonly Action _autoSave;
     private readonly Action<string> _showStatus;
     private readonly Func<bool> _isLoading;
+
+    /* Tracks the persisted theme mode ("System", "Light", or "Dark") so editing unrelated settings preserves OS-default tracking */
+    private string _themePreference = "System";
 
     [ObservableProperty]
     private int _selectedMonitorIndex;
@@ -50,6 +56,10 @@ public partial class GeneralSettingsViewModel : ViewModelBase
     [ObservableProperty]
     private bool _createMicOnStartup;
 
+    /* True when Dark Mode is currently active or selected */
+    [ObservableProperty]
+    private bool _isDarkTheme;
+
     /* Selected UI display language */
     [ObservableProperty]
     private LanguageOption? _selectedLanguage;
@@ -60,16 +70,18 @@ public partial class GeneralSettingsViewModel : ViewModelBase
     /* True only on Linux, where PulseAudio / PipeWire null-sink virtual microphones can be created */
     public bool IsLinux => OperatingSystem.IsLinux();
 
-    /* Initializes general settings with window, OS shell, and coordinator callbacks */
+    /* Initializes general settings with window, OS shell, theme, and coordinator callbacks */
     public GeneralSettingsViewModel(
         IWindowService? windowService,
         IOsShellService? osShellService,
         Action autoSave,
         Action<string> showStatus,
-        Func<bool> isLoading)
+        Func<bool> isLoading,
+        IThemeService? themeService = null)
     {
         _windowService = windowService;
         _osShellService = osShellService;
+        _themeService = themeService;
         _autoSave = autoSave;
         _showStatus = showStatus;
         _isLoading = isLoading;
@@ -98,6 +110,14 @@ public partial class GeneralSettingsViewModel : ViewModelBase
         QueueSpeech = appConfig.QueueSpeech;
         RememberPosition = appConfig.RememberPosition;
         CreateMicOnStartup = appConfig.CreateMicOnStartup;
+
+        _themePreference = NormalizeThemePreference(appConfig.Theme);
+        IsDarkTheme = _themePreference switch
+        {
+            "Dark" => true,
+            "Light" => false,
+            _ => _themeService?.IsDarkTheme ?? false
+        };
     }
 
     /* Copies general setting values onto the target application configuration snapshot */
@@ -111,6 +131,30 @@ public partial class GeneralSettingsViewModel : ViewModelBase
         appConfig.RememberPosition = RememberPosition;
         appConfig.CreateMicOnStartup = CreateMicOnStartup;
         appConfig.Language = SelectedLanguage?.Code ?? LocalizationService.Instance.CurrentLanguage;
+        appConfig.Theme = _themePreference;
+    }
+
+    /* Normalizes any persisted theme string to canonical "System", "Light", or "Dark" */
+    private static string NormalizeThemePreference(string? theme)
+    {
+        if (string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase))
+            return "Dark";
+
+        if (string.Equals(theme, "Light", StringComparison.OrdinalIgnoreCase))
+            return "Light";
+
+        return "System";
+    }
+
+    /* Switches and persists the user's explicit Light/Dark theme selection immediately */
+    partial void OnIsDarkThemeChanged(bool value)
+    {
+        if (_isLoading())
+            return;
+
+        _themePreference = value ? "Dark" : "Light";
+        _themeService?.ApplyTheme(_themePreference);
+        _autoSave();
     }
 
     /* Applies and persists a newly selected UI display language immediately */

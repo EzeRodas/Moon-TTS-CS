@@ -14,7 +14,7 @@ namespace MoonTTS.Avalonia.ViewModels;
 
 /* File Structure:
         - AdvancedTab (Enum)
-        - SettingsViewModel(SettingsManager, IAudioPlayer, IWindowService, DownloadManager, ISpeechPipeline?, DictionaryManager?, HotkeyManager?, HistoryManager?, ITtsEngineProvider?, ProfileManager?, IOsShellService?)
+        - SettingsViewModel(SettingsManager, IAudioPlayer, IWindowService, DownloadManager, ISpeechPipeline?, DictionaryManager?, HotkeyManager?, HistoryManager?, ITtsEngineProvider?, ProfileManager?, IOsShellService?, IThemeService?)
         - General : GeneralSettingsViewModel
         - Audio : AudioSettingsViewModel
         - Engine : EngineSettingsViewModel
@@ -97,7 +97,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
     /* Design-time constructor for Avalonia previewer */
     protected SettingsViewModel()
-        : this(null!, null!, null!, null!, null, null, null, null, null, null, null) { }
+        : this(null!, null!, null!, null!, null, null, null, null, null, null, null, null) { }
 
     /* Main DI constructor */
     public SettingsViewModel(
@@ -111,7 +111,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         HistoryManager? historyManager = null,
         ITtsEngineProvider? engineProvider = null,
         ProfileManager? profileManager = null,
-        IOsShellService? osShellService = null)
+        IOsShellService? osShellService = null,
+        IThemeService? themeService = null)
     {
         _settingsManager = settingsManager;
         _windowService = windowService;
@@ -122,7 +123,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             osShellService ?? new OsShellService(),
             AutoSave,
             ShowModelStatus,
-            () => _isLoading);
+            () => _isLoading,
+            themeService);
         Audio = new AudioSettingsViewModel(
             settingsManager,
             audioPlayer,

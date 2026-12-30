@@ -5,8 +5,46 @@
              x:Class="MoonTTS.Avalonia.Views.Tabs.GeneralSettingsTab"
              x:DataType="settingsVm:GeneralSettingsViewModel">
     <StackPanel Spacing="16">
-        <TextBlock Text="{Binding L.Strings.GeneralSettingsTitle}" Classes="section-title"/>
-        <TextBlock Text="{Binding L.Strings.GeneralSettingsDesc}" Classes="section-desc"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,10">
+            <StackPanel Spacing="6" VerticalAlignment="Center">
+                <TextBlock Text="{Binding L.Strings.GeneralSettingsTitle}" Classes="section-title"/>
+                <TextBlock Text="{Binding L.Strings.GeneralSettingsDesc}" Classes="section-desc" Margin="0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Center"
+                        ToolTip.Tip="{Binding L.Strings.ToggleThemeTooltip}">
+                <Panel Width="18" Height="18" VerticalAlignment="Center">
+                    <!-- Sun icon (Light mode) -->
+                    <Path Data="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.93 4.93l1.41 1.41 M19.07 4.93l-1.41 1.41 M19.07 19.07l-1.41 -1.41 M4.93 19.07l1.41 -1.41"
+                          Stroke="{DynamicResource TextSecondaryBrush}"
+                          StrokeThickness="2"
+                          StrokeLineCap="Round"
+                          StrokeJoin="Round"
+                          Width="18" Height="18"
+                          Stretch="Uniform"
+                          IsVisible="{Binding !IsDarkTheme}"/>
+                    <!-- Moon icon (Dark mode) -->
+                    <Path Data="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
+                          Stroke="{DynamicResource TextSecondaryBrush}"
+                          StrokeThickness="2"
+                          StrokeLineCap="Round"
+                          StrokeJoin="Round"
+                          Width="16" Height="16"
+                          Stretch="Uniform"
+                          IsVisible="{Binding IsDarkTheme}"/>
+                </Panel>
+                <ToggleSwitch IsChecked="{Binding IsDarkTheme, Mode=TwoWay}"
+                              OnContent=""
+                              OffContent=""
+                              Padding="0"
+                              AutomationProperties.Name="{Binding L.Strings.DarkModeLabel}"
+                              AutomationProperties.HelpText="{Binding L.Strings.ToggleThemeTooltip}"
+                              ToolTip.Tip="{Binding L.Strings.ToggleThemeTooltip}"
+                              VerticalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
         <Grid ColumnDefinitions="*,200" Margin="0,0,0,4">
             <TextBlock x:Name="LanguageSettingLabel" Text="{Binding L.Strings.LanguageLabel}" Classes="field-label" VerticalAlignment="Center"/>
             <ComboBox Grid.Column="1"

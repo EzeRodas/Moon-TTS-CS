@@ -54,6 +54,8 @@ public sealed class UiStrings
     /* General Tab */
     public string GeneralSettingsTitle { get; set; } = "General Settings";
     public string GeneralSettingsDesc { get; set; } = "Configure startup display and window behavior.";
+    public string DarkModeLabel { get; set; } = "Dark Mode";
+    public string ToggleThemeTooltip { get; set; } = "Switch between Light and Dark mode";
     public string LanguageLabel { get; set; } = "Language";
     public string AlwaysOnTopCheck { get; set; } = "Keep HUD always on top of other windows, including fullscreen and borderless apps";
     public string HideOnSynthCheck { get; set; } = "Hide HUD automatically when speech begins";

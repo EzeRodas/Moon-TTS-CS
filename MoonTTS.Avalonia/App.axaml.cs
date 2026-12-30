@@ -74,6 +74,7 @@ public partial class App : Application
 
             var settingsManager = Services.GetRequiredService<SettingsManager>();
             LocalizationService.Instance.SetLanguage(settingsManager.CurrentAppConfig.Language);
+            Services.GetRequiredService<IThemeService>().ApplyTheme(settingsManager.CurrentAppConfig.Theme);
 
             var mainWindow = Services.GetRequiredService<MainWindow>();
             var windowService = Services.GetRequiredService<IWindowService>();
@@ -217,6 +218,7 @@ public partial class App : Application
         services.AddSingleton<MainWindow>();
         services.AddSingleton<IWindowService, WindowService>();
         services.AddSingleton<IOsShellService, OsShellService>();
+        services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<MainViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddSingleton<Func<SettingsViewModel>>(sp => () => sp.GetRequiredService<SettingsViewModel>());

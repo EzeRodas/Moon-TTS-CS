@@ -7,6 +7,7 @@ namespace MoonTTS.Tests.Domain;
 /* File Structure:
         - DomainEntitiesAndValueObjectsTests (Class)
             - AppConfig_DefaultProperties_HaveExpectedValues()
+            - AppConfig_Clone_CopiesThemeAndLanguageIndependently()
             - ModelMetadata_Unselected_HasExpectedFlagsAndDisplayName()
             - ModelMetadata_CreateSeparator_HasExpectedFlagsAndDisplayName()
             - ModelMetadata_DownloadedModel_IsSelectableAndAvailable()
@@ -33,6 +34,28 @@ public sealed class DomainEntitiesAndValueObjectsTests
         Assert.False(config.CreateMicOnStartup);
         Assert.Equal("-1", config.PrimaryAudioDeviceId);
         Assert.False(config.EnableMonitorPlayback);
+        Assert.Equal("System", config.Theme);
+    }
+
+    /* Verifies AppConfig.Clone copies Theme and Language onto an independent instance */
+    [Fact]
+    public void AppConfig_Clone_CopiesThemeAndLanguageIndependently()
+    {
+        // Arrange
+        var original = new AppConfig
+        {
+            Language = "es",
+            Theme = "Dark"
+        };
+
+        // Act
+        AppConfig clone = original.Clone();
+        clone.Theme = "Light";
+
+        // Assert
+        Assert.Equal("es", clone.Language);
+        Assert.Equal("Light", clone.Theme);
+        Assert.Equal("Dark", original.Theme);
     }
 
     /* Verifies ModelMetadata.Unselected reports selectable unselected state with the expected display label */

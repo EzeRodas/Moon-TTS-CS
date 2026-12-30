@@ -43,6 +43,9 @@ public class AppConfig
     /* UI display language code (e.g. "en", "es") */
     public string Language { get; set; } = "en";
 
+    /* UI theme preference: "System" follows OS default, "Light" or "Dark" overrides it */
+    public string Theme { get; set; } = "System";
+
     /* Creates a shallow copy of this configuration so callers cannot mutate shared repository state */
     public AppConfig Clone() => new()
     {
@@ -65,6 +68,7 @@ public class AppConfig
         MonitorAudioDeviceId = MonitorAudioDeviceId,
         MonitorVolume = MonitorVolume,
         SaveHistory = SaveHistory,
-        Language = Language
+        Language = Language,
+        Theme = Theme
     };
 }

@@ -45,6 +45,8 @@
 
   "GeneralSettingsTitle": "Configuración general",
   "GeneralSettingsDesc": "Configure la visualización de inicio y el comportamiento de la ventana.",
+  "DarkModeLabel": "Modo oscuro",
+  "ToggleThemeTooltip": "Cambiar entre modo claro y oscuro",
   "LanguageLabel": "Idioma",
   "AlwaysOnTopCheck": "Mantener el HUD siempre visible sobre otras ventanas, incluidas aplicaciones en pantalla completa",
   "HideOnSynthCheck": "Ocultar el HUD automáticamente al iniciar la síntesis",
