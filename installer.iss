@@ -74,11 +74,59 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 const
   UninstallRegKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F4E7A21-5B9C-4D3E-A1F2-9C8B7D6E5F4A}_is1';
+  VcRedistRegKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  VcRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
+  VcRedistFileName = 'vc_redist.x64.exe';
 
 var
   MaintenancePage: TInputOptionWizardPage;
+  DownloadPage: TDownloadWizardPage;
   ExistingUninstallExe: string;
   ExitWithoutPrompt: Boolean;
+
+{ Checks whether a sufficiently recent Microsoft Visual C++ 2015-2022 Redistributable (x64) is installed }
+function IsVcRedistInstalled(): Boolean;
+var
+  Installed, Major, Minor: Cardinal;
+  HasRegistry: Boolean;
+begin
+  HasRegistry := False;
+  if RegQueryDWordValue(HKLM64, VcRedistRegKey, 'Installed', Installed) and (Installed = 1) then
+  begin
+    if RegQueryDWordValue(HKLM64, VcRedistRegKey, 'Major', Major) and
+       RegQueryDWordValue(HKLM64, VcRedistRegKey, 'Minor', Minor) and
+       ((Major > 14) or ((Major = 14) and (Minor >= 36))) then
+      HasRegistry := True;
+  end
+  else if RegQueryDWordValue(HKLM32, VcRedistRegKey, 'Installed', Installed) and (Installed = 1) then
+  begin
+    if RegQueryDWordValue(HKLM32, VcRedistRegKey, 'Major', Major) and
+       RegQueryDWordValue(HKLM32, VcRedistRegKey, 'Minor', Minor) and
+       ((Major > 14) or ((Major = 14) and (Minor >= 36))) then
+      HasRegistry := True;
+  end;
+
+  Result := HasRegistry and
+            FileExists(ExpandConstant('{sys}\vcruntime140_1.dll')) and
+            FileExists(ExpandConstant('{sys}\msvcp140_1.dll'));
+end;
+
+{ Returns True when an ONNX Runtime engine is selected and the x64 VC++ Redistributable is missing }
+function NeedsVcRedistForSelectedEngines(): Boolean;
+begin
+  Result := (WizardIsComponentSelected('engines\kokoro') or WizardIsComponentSelected('engines\kitten')) and
+            (not IsVcRedistInstalled());
+end;
+
+{ Updates progress text on the built-in Inno Setup download page }
+function OnVcRedistDownloadProgress(const Url, FileName: string; const Progress, ProgressMax: Int64): Boolean;
+begin
+  if ProgressMax <> 0 then
+    DownloadPage.Msg1Label.Caption := Format('Downloading %s (%d KB of %d KB)...', [FileName, Progress div 1024, ProgressMax div 1024])
+  else
+    DownloadPage.Msg1Label.Caption := Format('Downloading %s...', [FileName]);
+  Result := True;
+end;
 
 { Looks up an existing Moon-TTS installation's UninstallString in HKCU or HKLM }
 function GetUninstallString(): string;
@@ -111,6 +159,12 @@ var
 begin
   ExitWithoutPrompt := False;
   ExistingUninstallExe := GetUninstallString();
+  DownloadPage := CreateDownloadPage(
+    'Downloading Required Component',
+    'Downloading the official Microsoft Visual C++ 2015-2022 Redistributable (x64)...',
+    @OnVcRedistDownloadProgress
+  );
+  DownloadPage.ShowBaseNameInsteadOfUrl := True;
 
   if ExistingUninstallExe <> '' then
   begin
@@ -134,10 +188,12 @@ begin
   end;
 end;
 
-{ Launches the existing uninstaller and exits Setup cleanly when the user selects Uninstall }
+{ Handles Uninstall maintenance flow and prompts to download/run Microsoft's official VC++ Redistributable when missing }
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  ResultCode: Integer;
+  ResultCode, ErrorCode: Integer;
+  VcRedistPath: string;
+  DownloadOk: Boolean;
 begin
   Result := True;
 
@@ -154,6 +210,59 @@ begin
     begin
       MsgBox('Could not find the uninstaller at:' + #13#10 + ExistingUninstallExe, mbError, MB_OK);
       Result := False;
+    end;
+    Exit;
+  end;
+
+  if (CurPageID = wpReady) and (not WizardSilent) and NeedsVcRedistForSelectedEngines() then
+  begin
+    if MsgBox(
+      'The Kokoro and Kitten ONNX speech engines require the Microsoft Visual C++ 2015-2022 Redistributable (x64), which was not detected on this computer.' + #13#10#13#10 +
+      'Would you like Setup to download the official installer directly from Microsoft and launch it now so you can review Microsoft''s license agreement and install it?' + #13#10#13#10 +
+      '(If you choose No, Moon-TTS will still install and MBROLA / sanoTTS will work, but Kokoro and Kitten will require installing the Visual C++ Redistributable later.)',
+      mbConfirmation,
+      MB_YESNO
+    ) = IDYES then
+    begin
+      DownloadOk := False;
+      DownloadPage.Clear;
+      DownloadPage.Add(VcRedistUrl, VcRedistFileName, '');
+      DownloadPage.Show;
+      try
+        try
+          DownloadPage.Download;
+          DownloadOk := True;
+        except
+          if DownloadPage.AbortedByUser then
+            MsgBox('Download cancelled. Continuing with Moon-TTS installation.', mbInformation, MB_OK)
+          else
+            MsgBox(
+              'Failed to download the Microsoft Visual C++ Redistributable:' + #13#10 +
+              GetExceptionMessage + #13#10#13#10 +
+              'You can download and install it manually later from:' + #13#10 +
+              VcRedistUrl,
+              mbError,
+              MB_OK
+            );
+        end;
+      finally
+        DownloadPage.Hide;
+      end;
+
+      if DownloadOk then
+      begin
+        VcRedistPath := ExpandConstant('{tmp}\' + VcRedistFileName);
+        if not ShellExec('open', VcRedistPath, '', '', SW_SHOW, ewWaitUntilTerminated, ErrorCode) then
+        begin
+          MsgBox(
+            'Could not launch the Microsoft Visual C++ Redistributable installer (error ' + IntToStr(ErrorCode) + ').' + #13#10#13#10 +
+            'You can install it manually from:' + #13#10 +
+            VcRedistUrl,
+            mbError,
+            MB_OK
+          );
+        end;
+      end;
     end;
   end;
 end;

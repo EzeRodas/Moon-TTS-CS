@@ -132,6 +132,9 @@ dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r win-x64
 dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r win-x64 -o dist/engines/Sano
 ```
 
+> [!NOTE]
+> **Clean Windows Machines & Visual C++ Runtime:** `onnxruntime.dll` (used by `Kokoro` and `Kitten`) dynamically depends on the **Microsoft Visual C++ 2015–2022 Redistributable (x64)**. Moon-TTS does **not** bundle Microsoft runtime DLLs; instead, [`installer.iss`](../../installer.iss) detects whether the x64 VC++ Redistributable is missing when `Kokoro` or `Kitten` is selected and prompts the user to download and run Microsoft's official `vc_redist.x64.exe` installer interactively (so the user reviews and accepts Microsoft's license agreement directly). For manual/portable runs on clean Windows machines, install `https://aka.ms/vs/17/release/vc_redist.x64.exe`.
+
 #### 2.4 Step 3 — Either Build the Installer or Copy Engines for Local Testing
 
 - **To create the `MoonTTS-Setup-1.0.0-win-x64.exe` installer:**

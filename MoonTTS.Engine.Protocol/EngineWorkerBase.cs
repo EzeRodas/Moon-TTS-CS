@@ -18,6 +18,7 @@ namespace MoonTTS.Engine.Protocol;
         - SendAudioChunkAsync(ReadOnlyMemory<byte> pcmBytes) : Task
         - SendJsonAsync<T>(EngineOpcode opcode, T message, JsonTypeInfo<T> typeInfo) : Task
         - SendErrorAsync(string code, string message) : Task
+        - FormatExceptionMessage(Exception ex) : string
         - DisposeResources() : void
         - Dispose() : void
         - WorkerErrorException(string code, string message)
@@ -161,7 +162,8 @@ public abstract class EngineWorkerBase : IDisposable
         }
         catch (Exception ex)
         {
-            await SendErrorAsync("model_load_failed", ex.Message).ConfigureAwait(false);
+            Console.Error.WriteLine($"[{GetType().Name}] LoadModel exception: {ex}");
+            await SendErrorAsync("model_load_failed", FormatExceptionMessage(ex)).ConfigureAwait(false);
         }
     }
 
@@ -216,7 +218,7 @@ public abstract class EngineWorkerBase : IDisposable
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[{GetType().Name}] Synthesis exception: {ex}");
-            await SendErrorAsync("synthesis_failed", ex.Message).ConfigureAwait(false);
+            await SendErrorAsync("synthesis_failed", FormatExceptionMessage(ex)).ConfigureAwait(false);
         }
         finally
         {
@@ -289,6 +291,29 @@ public abstract class EngineWorkerBase : IDisposable
             EngineOpcode.Error,
             new EngineErrorMessage { Code = code, Message = message },
             EngineProtocolJsonContext.Default.EngineErrorMessage);
+
+    /* Unwraps wrapper exceptions such as TypeInitializationException so Native AOT errors preserve root cause details */
+    internal static string FormatExceptionMessage(Exception ex)
+    {
+        Exception current = ex;
+        while (current.InnerException != null
+               && (current is TypeInitializationException
+                   || current is System.Reflection.TargetInvocationException
+                   || (current is AggregateException agg && agg.InnerExceptions.Count == 1)))
+        {
+            current = current.InnerException;
+        }
+
+        string message = string.IsNullOrWhiteSpace(current.Message) ? ex.Message : current.Message;
+        if (OperatingSystem.IsWindows()
+            && current is DllNotFoundException
+            && message.Contains("onnxruntime", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{message} Install the Microsoft Visual C++ 2015-2022 Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe";
+        }
+
+        return message;
+    }
 
     /* Releases derived worker resources */
     protected virtual void DisposeResources()

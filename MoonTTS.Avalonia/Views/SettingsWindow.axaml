@@ -161,12 +161,15 @@
         <!-- =============================================================== -->
         <!-- VIEW 2: 2-COLUMN ADVANCED DASHBOARD (Visible when IsAdvancedView)-->
         <!-- =============================================================== -->
-        <Border Classes="main-card" IsVisible="{Binding IsAdvancedView}">
-            <Border.BoxShadow>
-                <BoxShadows>0 15 35 0 #35000000</BoxShadows>
-            </Border.BoxShadow>
+        <Panel IsVisible="{Binding IsAdvancedView}">
+            <!-- Card surface and shadow rendered behind content (shadow sized to fit within Margin="6") -->
+            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="20">
+                <Border.BoxShadow>
+                    <BoxShadows>0 6 10 0 #25000000</BoxShadows>
+                </Border.BoxShadow>
+            </Border>
 
-            <Grid ColumnDefinitions="210,1,*">
+            <Grid ColumnDefinitions="210,1,*" Margin="1">
                 <!-- Left Sidebar -->
                 <Border Grid.Column="0" Background="{DynamicResource BackgroundBrush}" CornerRadius="19,0,0,19" Padding="16">
                     <DockPanel>
@@ -222,6 +225,12 @@
                     </ScrollViewer>
                 </Border>
             </Grid>
-        </Border>
+
+            <!-- Outer rounded border drawn on top so inner backgrounds never wash out the curved corners -->
+            <Border CornerRadius="20"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    IsHitTestVisible="False"/>
+        </Panel>
     </Panel>
 </Window>

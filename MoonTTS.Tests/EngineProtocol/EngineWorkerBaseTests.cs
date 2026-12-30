@@ -14,6 +14,7 @@ namespace MoonTTS.Tests.EngineProtocol;
             - HandleAsync_LoadModel_SendsModelLoadedAndPassesRequest()
             - HandleAsync_LoadModelThrowsWorkerErrorException_SendsMatchingError()
             - HandleAsync_LoadModelThrowsGenericException_SendsModelLoadFailedError()
+            - HandleAsync_LoadModelThrowsTypeInitializationException_UnwrapsInnerExceptionMessage()
             - HandleAsync_LoadModelWithMalformedJson_ReturnsInvalidRequestErrorCode()
             - HandleAsync_ListVoices_SendsVoicesResponseAndReturnsTrue()
             - HandleAsync_Synthesize_EmitsNonEmptyAudioChunksThenEndOfStream()
@@ -232,6 +233,37 @@ public sealed class EngineWorkerBaseTests
         Assert.Equal(EngineOpcode.Error, response.Opcode);
         Assert.Equal("model_load_failed", error.Code);
         Assert.Equal("corrupted weights", error.Message);
+    }
+
+    /* Verifies TypeInitializationException during LoadModel unwraps its InnerException message for clear AOT diagnostics */
+    [Fact]
+    public async Task HandleAsync_LoadModelThrowsTypeInitializationException_UnwrapsInnerExceptionMessage()
+    {
+        // Arrange
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture)
+        {
+            LoadModelHandler = _ => throw new TypeInitializationException(
+                "Microsoft.ML.OnnxRuntime.NativeMethods",
+                new DllNotFoundException("Unable to load DLL 'onnxruntime' or one of its dependencies."))
+        };
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.LoadModel,
+            new LoadModelRequest { ModelId = "kokoro/kokoro-v1.0" },
+            EngineProtocolJsonContext.Default.LoadModelRequest);
+
+        // Act
+        bool keepRunning = await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        EngineFrame response = await capture.ReadNextFrameAsync();
+        EngineErrorMessage error = EngineIpcProtocol.ReadJson(
+            response,
+            EngineProtocolJsonContext.Default.EngineErrorMessage);
+
+        // Assert
+        Assert.True(keepRunning);
+        Assert.Equal(EngineOpcode.Error, response.Opcode);
+        Assert.Equal("model_load_failed", error.Code);
+        Assert.Contains("onnxruntime", error.Message);
     }
 
     /* Verifies malformed JSON LoadModel payloads emit an Error frame with code invalid_request */

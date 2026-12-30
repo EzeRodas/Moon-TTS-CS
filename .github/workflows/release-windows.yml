@@ -72,6 +72,15 @@ jobs:
       - name: Publish Sano Engine Worker (Native AOT)
         run: dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r win-x64 -o dist/engines/Sano
 
+      - name: Verify ONNX Runtime native binaries are staged
+        shell: pwsh
+        run: |
+          foreach ($engineDir in @("dist/engines/Kokoro", "dist/engines/Kitten")) {
+            if (-not (Test-Path "$engineDir/onnxruntime.dll")) {
+              throw "Missing onnxruntime.dll in '$engineDir'."
+            }
+          }
+
       - name: Compile Inno Setup Installer
         shell: pwsh
         env:
