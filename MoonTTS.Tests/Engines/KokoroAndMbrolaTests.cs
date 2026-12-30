@@ -12,18 +12,21 @@ namespace MoonTTS.Tests.Engines;
             - KokoroVoices_Ids_AreNonEmptyUniqueAndNonBlank()
             - KokoroVoices_Describe_MatchesIdsCountAndFormatsEveryVoice()
             - KokoroVoices_Describe_MapsAllLanguagePrefixesAndCapitalizesNames(string voiceId, string expectedLanguage, string expectedName)
+            - KokoroVoices_ZhV11Model_ResolvesCuratedElevenVoicesWithReadableNames()
+            - KokoroVoices_IsZhV11Model_AndGetIds_ReturnExpectedVoiceSet(string? modelId, bool expectedIsZh)
             - MbrolaVoices_Describe_Returns49UniqueEntriesWithFormattedNamesAndBcp47Tags()
             - MbrolaVoices_Ids_MatchesCaseInsensitively()
-            - ResamplePcm16Cubic_WithEmptyInput_ReturnsEmptyByteArray()
-            - ResamplePcm16Cubic_Upsampling16000To22050_ReturnsExactOutputByteLength(int sampleCount)
-            - ResamplePcm16Cubic_WithAllZeroSilence_RemainsAllZero()
-            - ResamplePcm16Cubic_WithConstantDcSignal_PreservesConstantAmplitude()
-            - ResamplePcm16Cubic_WithSharpMinToMaxStep_ClampsWithoutIntegerWraparound()
-            - ResamplePcm16Cubic_Downsampling48000To22050_ReturnsExactShortenedOutputByteLength(int sampleCount)
-            - ResamplePcm16Cubic_WithNonPositiveSampleRate_ReturnsEmptyWithoutDividingByZero(int sourceRate, int targetRate)
+            - ResamplePcm16Sinc_WithEmptyInput_ReturnsEmptyByteArray()
+            - ResamplePcm16Sinc_Upsampling16000To22050_ReturnsExactOutputByteLength(int sampleCount)
+            - ResamplePcm16Sinc_WithAllZeroSilence_RemainsAllZero()
+            - ResamplePcm16Sinc_WithConstantDcSignal_PreservesConstantAmplitude()
+            - ResamplePcm16Sinc_WithSharpMinToMaxStep_ClampsWithoutIntegerWraparound()
+            - ResamplePcm16Sinc_Downsampling48000To22050_ReturnsExactShortenedOutputByteLength(int sampleCount)
+            - ResamplePcm16Sinc_Downsampling48000To22050_AttenuatesToneAboveTargetNyquist()
+            - ResamplePcm16Sinc_WithNonPositiveSampleRate_ReturnsEmptyWithoutDividingByZero(int sourceRate, int targetRate)
 */
 
-/* Unit tests for KokoroVoices, MbrolaVoices, and MbrolaWorker cubic PCM16 resampling */
+/* Unit tests for KokoroVoices, MbrolaVoices, and MbrolaWorker windowed-sinc PCM16 resampling */
 public sealed class KokoroAndMbrolaTests
 {
     /* Verifies KokoroVoices.Ids contains non-blank, case-insensitively unique identifiers */
@@ -92,6 +95,50 @@ public sealed class KokoroAndMbrolaTests
         Assert.Equal(expectedName, match.Name);
     }
 
+    /* Verifies Kokoro v1.1-zh exposes its 11 curated voices with readable names and expected language tags */
+    [Fact]
+    public void KokoroVoices_ZhV11Model_ResolvesCuratedElevenVoicesWithReadableNames()
+    {
+        // Arrange
+        const string modelId = "kokoro-v1.1-zh-fp16";
+
+        // Act
+        List<VoiceEntry> entries = KokoroVoices.Describe(modelId);
+
+        // Assert
+        Assert.Equal(11, KokoroVoices.ZhV11Ids.Length);
+        Assert.Equal(KokoroVoices.ZhV11Ids.Length, entries.Count);
+        Assert.Equal(entries.Count, entries.Select(e => e.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(entries, entry =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(entry.Name));
+            Assert.True(char.IsUpper(entry.Name![0]));
+            Assert.Contains(entry.Language, new[] { "en-US", "en-GB", "zh" });
+        });
+        Assert.Equal("Maple", entries.Single(e => e.Id == "af_maple").Name);
+        Assert.Equal("Female 001", entries.Single(e => e.Id == "zf_001").Name);
+        Assert.Equal("Male 009", entries.Single(e => e.Id == "zm_009").Name);
+    }
+
+    /* Verifies IsZhV11Model and GetIds select v1.1-zh voices only for v1.1-zh model identifiers */
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("kokoro-v1.0", false)]
+    [InlineData("kokoro-v1.0-fp16", false)]
+    [InlineData("kokoro-v1.1-zh-fp16", true)]
+    [InlineData("KOKORO-V1.1-ZH-FP16", true)]
+    public void KokoroVoices_IsZhV11Model_AndGetIds_ReturnExpectedVoiceSet(string? modelId, bool expectedIsZh)
+    {
+        // Act
+        bool isZh = KokoroVoices.IsZhV11Model(modelId);
+        string[] ids = KokoroVoices.GetIds(modelId);
+
+        // Assert
+        Assert.Equal(expectedIsZh, isZh);
+        Assert.Same(expectedIsZh ? KokoroVoices.ZhV11Ids : KokoroVoices.Ids, ids);
+    }
+
     /* Verifies MbrolaVoices.Describe returns 49 entries matching MbrolaVoices.Ids with "<NativeName> · <Gender>" names and BCP-47 tags */
     [Fact]
     public void MbrolaVoices_Describe_Returns49UniqueEntriesWithFormattedNamesAndBcp47Tags()
@@ -144,15 +191,15 @@ public sealed class KokoroAndMbrolaTests
         Assert.True(containsMixedCase);
     }
 
-    /* Verifies ResamplePcm16Cubic returns an empty array for empty PCM16 input */
+    /* Verifies ResamplePcm16Sinc returns an empty array for empty PCM16 input */
     [Fact]
-    public void ResamplePcm16Cubic_WithEmptyInput_ReturnsEmptyByteArray()
+    public void ResamplePcm16Sinc_WithEmptyInput_ReturnsEmptyByteArray()
     {
         // Arrange
         ReadOnlySpan<short> empty = ReadOnlySpan<short>.Empty;
 
         // Act
-        byte[] result = MbrolaWorker.ResamplePcm16Cubic(empty, 16000, 22050);
+        byte[] result = MbrolaWorker.ResamplePcm16Sinc(empty, 16000, 22050);
 
         // Assert
         Assert.Empty(result);
@@ -163,28 +210,28 @@ public sealed class KokoroAndMbrolaTests
     [InlineData(1)]
     [InlineData(160)]
     [InlineData(1600)]
-    public void ResamplePcm16Cubic_Upsampling16000To22050_ReturnsExactOutputByteLength(int sampleCount)
+    public void ResamplePcm16Sinc_Upsampling16000To22050_ReturnsExactOutputByteLength(int sampleCount)
     {
         // Arrange
         short[] input = new short[sampleCount];
         int expectedByteLength = (int)((long)input.Length * 22050 / 16000) * 2;
 
         // Act
-        byte[] result = MbrolaWorker.ResamplePcm16Cubic(input, 16000, 22050);
+        byte[] result = MbrolaWorker.ResamplePcm16Sinc(input, 16000, 22050);
 
         // Assert
         Assert.Equal(expectedByteLength, result.Length);
     }
 
-    /* Verifies all-zero silence remains strictly zero after cubic resampling */
+    /* Verifies all-zero silence remains strictly zero after windowed-sinc resampling */
     [Fact]
-    public void ResamplePcm16Cubic_WithAllZeroSilence_RemainsAllZero()
+    public void ResamplePcm16Sinc_WithAllZeroSilence_RemainsAllZero()
     {
         // Arrange
         short[] silence = new short[320];
 
         // Act
-        byte[] resultBytes = MbrolaWorker.ResamplePcm16Cubic(silence, 16000, 22050);
+        byte[] resultBytes = MbrolaWorker.ResamplePcm16Sinc(silence, 16000, 22050);
         short[] resultSamples = MemoryMarshal.Cast<byte, short>(resultBytes).ToArray();
 
         // Assert
@@ -194,13 +241,13 @@ public sealed class KokoroAndMbrolaTests
 
     /* Verifies a constant DC signal at 10000 preserves exact amplitude 10000 across every resampled output sample */
     [Fact]
-    public void ResamplePcm16Cubic_WithConstantDcSignal_PreservesConstantAmplitude()
+    public void ResamplePcm16Sinc_WithConstantDcSignal_PreservesConstantAmplitude()
     {
         // Arrange
         short[] dcInput = Enumerable.Repeat((short)10000, 320).ToArray();
 
         // Act
-        byte[] resultBytes = MbrolaWorker.ResamplePcm16Cubic(dcInput, 16000, 22050);
+        byte[] resultBytes = MbrolaWorker.ResamplePcm16Sinc(dcInput, 16000, 22050);
         short[] resultSamples = MemoryMarshal.Cast<byte, short>(resultBytes).ToArray();
 
         // Assert
@@ -208,9 +255,9 @@ public sealed class KokoroAndMbrolaTests
         Assert.All(resultSamples, sample => Assert.Equal((short)10000, sample));
     }
 
-    /* Verifies Catmull-Rom overshoot/undershoot on a sharp MinValue-to-MaxValue step clamps cleanly without short wraparound */
+    /* Verifies Lanczos-4 Gibbs ringing on a sharp MinValue-to-MaxValue step clamps cleanly without short wraparound */
     [Fact]
-    public void ResamplePcm16Cubic_WithSharpMinToMaxStep_ClampsWithoutIntegerWraparound()
+    public void ResamplePcm16Sinc_WithSharpMinToMaxStep_ClampsWithoutIntegerWraparound()
     {
         // Arrange
         const int halfLength = 16;
@@ -223,7 +270,7 @@ public sealed class KokoroAndMbrolaTests
         double step = (double)sourceRate / targetRate;
 
         // Act
-        byte[] resultBytes = MbrolaWorker.ResamplePcm16Cubic(stepInput, sourceRate, targetRate);
+        byte[] resultBytes = MbrolaWorker.ResamplePcm16Sinc(stepInput, sourceRate, targetRate);
         short[] resultSamples = MemoryMarshal.Cast<byte, short>(resultBytes).ToArray();
 
         // Assert
@@ -231,13 +278,21 @@ public sealed class KokoroAndMbrolaTests
         for (int i = 0; i < resultSamples.Length; i++)
         {
             double srcPos = i * step;
-            if (srcPos <= halfLength - 1)
+            if (srcPos <= halfLength - 5)
             {
                 Assert.Equal(short.MinValue, resultSamples[i]);
             }
-            else if (srcPos >= halfLength)
+            else if (srcPos >= halfLength + 4)
             {
                 Assert.Equal(short.MaxValue, resultSamples[i]);
+            }
+            else if (srcPos < halfLength - 0.5)
+            {
+                Assert.True(resultSamples[i] < 0, $"Unexpected sign flip at sample {i} (srcPos={srcPos}): {resultSamples[i]}");
+            }
+            else if (srcPos > halfLength + 0.5)
+            {
+                Assert.True(resultSamples[i] > 0, $"Unexpected sign flip at sample {i} (srcPos={srcPos}): {resultSamples[i]}");
             }
         }
     }
@@ -247,18 +302,44 @@ public sealed class KokoroAndMbrolaTests
     [InlineData(16)]
     [InlineData(480)]
     [InlineData(4800)]
-    public void ResamplePcm16Cubic_Downsampling48000To22050_ReturnsExactShortenedOutputByteLength(int sampleCount)
+    public void ResamplePcm16Sinc_Downsampling48000To22050_ReturnsExactShortenedOutputByteLength(int sampleCount)
     {
         // Arrange
         short[] input = new short[sampleCount];
         int expectedByteLength = (int)((long)input.Length * 22050 / 48000) * 2;
 
         // Act
-        byte[] result = MbrolaWorker.ResamplePcm16Cubic(input, 48000, 22050);
+        byte[] result = MbrolaWorker.ResamplePcm16Sinc(input, 48000, 22050);
 
         // Assert
         Assert.Equal(expectedByteLength, result.Length);
         Assert.True(result.Length < input.Length * sizeof(short));
+    }
+
+    /* Verifies downsampling anti-aliasing strongly attenuates a 20 kHz tone above the 22.05 kHz Nyquist limit */
+    [Fact]
+    public void ResamplePcm16Sinc_Downsampling48000To22050_AttenuatesToneAboveTargetNyquist()
+    {
+        // Arrange
+        const int sourceRate = 48000;
+        const int targetRate = 22050;
+        const double toneHz = 20000.0;
+        short[] input = new short[4800];
+        for (int i = 0; i < input.Length; i++)
+            input[i] = (short)Math.Round(20000.0 * Math.Sin(2.0 * Math.PI * toneHz * i / sourceRate));
+
+        // Act
+        byte[] outputBytes = MbrolaWorker.ResamplePcm16Sinc(input, sourceRate, targetRate);
+        short[] outputSamples = MemoryMarshal.Cast<byte, short>(outputBytes).ToArray();
+
+        // Assert (exclude edge transients)
+        int margin = 64;
+        double sumSquares = 0.0;
+        int count = outputSamples.Length - (margin * 2);
+        for (int i = margin; i < outputSamples.Length - margin; i++)
+            sumSquares += (double)outputSamples[i] * outputSamples[i];
+        double rms = Math.Sqrt(sumSquares / count);
+        Assert.True(rms < 500.0, $"Expected 20 kHz tone to be strongly attenuated, got RMS={rms:F1}");
     }
 
     /* Verifies non-positive source or target sample rates return an empty array without dividing by zero */
@@ -268,7 +349,7 @@ public sealed class KokoroAndMbrolaTests
     [InlineData(-16000, 22050)]
     [InlineData(16000, -22050)]
     [InlineData(-16000, -22050)]
-    public void ResamplePcm16Cubic_WithNonPositiveSampleRate_ReturnsEmptyWithoutDividingByZero(
+    public void ResamplePcm16Sinc_WithNonPositiveSampleRate_ReturnsEmptyWithoutDividingByZero(
         int sourceRate,
         int targetRate)
     {
@@ -276,7 +357,7 @@ public sealed class KokoroAndMbrolaTests
         short[] input = [1000, -1000, 2000, -2000];
 
         // Act
-        byte[] result = MbrolaWorker.ResamplePcm16Cubic(input, sourceRate, targetRate);
+        byte[] result = MbrolaWorker.ResamplePcm16Sinc(input, sourceRate, targetRate);
 
         // Assert
         Assert.Empty(result);

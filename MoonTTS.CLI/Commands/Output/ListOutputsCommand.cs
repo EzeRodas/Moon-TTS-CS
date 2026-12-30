@@ -4,7 +4,7 @@ using MoonTTS.CLI.Utilities;
 using MoonTTS.Core.Services;
 using MoonTTS.Domain.Interfaces;
 
-namespace MoonTTS.CLI.commands.Output;
+namespace MoonTTS.CLI.Commands.Output;
 
 /* Lists all available system audio devices and their primary / monitor assignments */
 

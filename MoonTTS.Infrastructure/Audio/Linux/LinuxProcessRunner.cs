@@ -1,40 +1,43 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using MoonTTS.Domain.Common;
 
 namespace MoonTTS.Infrastructure.Audio.Linux;
 
 /* File Structure:
         - Instance : ILinuxCommandRunner
-        - RunCommand(string fileName, string arguments, int timeoutMs) : Result<string>
-        - StartStreamingSession(string fileName, string arguments) : Result<IAudioSinkSession>
+        - RunCommand(string fileName, IReadOnlyList<string> arguments, int timeoutMs) : Result<string>
+        - StartStreamingSession(string fileName, IReadOnlyList<string> arguments) : Result<IAudioSinkSession>
         - SendPauseSignal(int pid) : Result
         - SendResumeSignal(int pid) : Result
         - LinuxProcessSinkSession : IAudioSinkSession
 */
 
-public class LinuxProcessRunner : ILinuxCommandRunner
+public partial class LinuxProcessRunner : ILinuxCommandRunner
 {
     private const int SigCont = 18;
     private const int SigStop = 19;
+    private const int EarlyExitCheckMs = 35;
+    private const int MaxCapturedStderrChars = 512;
 
     /* Shared singleton adapter instance for default command and subprocess execution */
     public static ILinuxCommandRunner Instance { get; } = new LinuxProcessRunner();
 
     /* Import to manage Pulse and Pipewire processes */
-    [DllImport("libc", SetLastError = true)]
-    private static extern int kill(int pid, int sig);
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int kill(int pid, int sig);
 
     /* Explicit interface forwarding to static RunCommand */
-    Result<string> ILinuxCommandRunner.RunCommand(string fileName, string arguments, int timeoutMs) =>
+    Result<string> ILinuxCommandRunner.RunCommand(string fileName, IReadOnlyList<string> arguments, int timeoutMs) =>
         RunCommand(fileName, arguments, timeoutMs);
 
     /* Explicit interface forwarding to static StartStreamingSession */
-    Result<IAudioSinkSession> ILinuxCommandRunner.StartStreamingSession(string fileName, string arguments) =>
+    Result<IAudioSinkSession> ILinuxCommandRunner.StartStreamingSession(string fileName, IReadOnlyList<string> arguments) =>
         StartStreamingSession(fileName, arguments);
 
-    /* Executes a shell command synchronously with a specified timeout */
-    public static Result<string> RunCommand(string fileName, string arguments, int timeoutMs = 1000)
+    /* Executes a CLI command synchronously using ArgumentList (no shell parsing) with a specified timeout */
+    public static Result<string> RunCommand(string fileName, IReadOnlyList<string> arguments, int timeoutMs = 1000)
     {
         try
         {
@@ -42,12 +45,14 @@ public class LinuxProcessRunner : ILinuxCommandRunner
             proc.StartInfo = new ProcessStartInfo
             {
                 FileName = fileName,
-                Arguments = arguments,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            foreach (string arg in arguments)
+                proc.StartInfo.ArgumentList.Add(arg);
+
             /* Force C locale so pactl / wpctl output labels are English regardless of the user's system language */
             proc.StartInfo.Environment["LC_ALL"] = "C";
             proc.StartInfo.Environment["LANG"] = "C";
@@ -67,9 +72,9 @@ public class LinuxProcessRunner : ILinuxCommandRunner
 
             string output = outputTask.GetAwaiter().GetResult();
             string error = errorTask.GetAwaiter().GetResult();
-            return proc.ExitCode == 0 
+            return proc.ExitCode == 0
                 ? Result<string>.Success(output)
-                : Result<string>.Failure($"'{fileName} {arguments}' failed (exit {proc.ExitCode}): {error.Trim()}");
+                : Result<string>.Failure($"'{fileName} {string.Join(' ', arguments)}' failed (exit {proc.ExitCode}): {error.Trim()}");
         }
         catch (Exception ex)
         {
@@ -77,8 +82,8 @@ public class LinuxProcessRunner : ILinuxCommandRunner
         }
     }
 
-    /* Spawns a streaming audio subprocess with redirected stdin wrapped in a self-cleaning IAudioSinkSession */
-    public static Result<IAudioSinkSession> StartStreamingSession(string fileName, string arguments)
+    /* Spawns a streaming audio subprocess with ArgumentList, bounded stderr drain, and early-exit detection */
+    public static Result<IAudioSinkSession> StartStreamingSession(string fileName, IReadOnlyList<string> arguments)
     {
         Process? proc = null;
         try
@@ -88,12 +93,33 @@ public class LinuxProcessRunner : ILinuxCommandRunner
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = fileName,
-                    Arguments = arguments,
                     RedirectStandardInput = true,
                     RedirectStandardOutput = false,
-                    RedirectStandardError = false,
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
+                }
+            };
+            foreach (string arg in arguments)
+                proc.StartInfo.ArgumentList.Add(arg);
+
+            var stderrLock = new Lock();
+            var stderrBuffer = new StringBuilder();
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (string.IsNullOrEmpty(e.Data))
+                    return;
+
+                lock (stderrLock)
+                {
+                    if (stderrBuffer.Length >= MaxCapturedStderrChars)
+                        return;
+
+                    if (stderrBuffer.Length > 0)
+                        stderrBuffer.Append(' ');
+
+                    int remaining = MaxCapturedStderrChars - stderrBuffer.Length;
+                    stderrBuffer.Append(e.Data.Length <= remaining ? e.Data : e.Data.AsSpan(0, remaining));
                 }
             };
 
@@ -103,8 +129,22 @@ public class LinuxProcessRunner : ILinuxCommandRunner
                 return Result<IAudioSinkSession>.Failure($"Failed to start '{fileName}'.");
             }
 
+            proc.BeginErrorReadLine();
+
+            if (proc.WaitForExit(EarlyExitCheckMs))
+            {
+                int exitCode = proc.ExitCode;
+                string stderrText;
+                lock (stderrLock) { stderrText = stderrBuffer.ToString().Trim(); }
+                proc.Dispose();
+                return Result<IAudioSinkSession>.Failure(
+                    string.IsNullOrEmpty(stderrText)
+                        ? $"'{fileName}' exited immediately with code {exitCode}."
+                        : $"'{fileName}' exited immediately with code {exitCode}: {stderrText}");
+            }
+
             return Result<IAudioSinkSession>.Success(
-                new LinuxProcessSinkSession(proc, proc.StandardInput.BaseStream));
+                new LinuxProcessSinkSession(proc, proc.StandardInput.BaseStream, stderrLock, stderrBuffer));
         }
         catch (Exception ex)
         {
@@ -136,7 +176,11 @@ public class LinuxProcessRunner : ILinuxCommandRunner
     }
 
     /* Encapsulates an active Linux audio player subprocess (paplay or pw-play) and its stdin pipe */
-    private sealed class LinuxProcessSinkSession(Process process, Stream standardInput) : IAudioSinkSession
+    private sealed class LinuxProcessSinkSession(
+        Process process,
+        Stream standardInput,
+        Lock stderrLock,
+        StringBuilder stderrBuffer) : IAudioSinkSession
     {
         private readonly Lock _stateLock = new();
         private bool _isDisposed;
@@ -201,7 +245,16 @@ public class LinuxProcessRunner : ILinuxCommandRunner
             try
             {
                 try { standardInput.Close(); } catch { }
-                await process.WaitForExitAsync(cancellationToken);
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                if (process.ExitCode != 0)
+                {
+                    string stderrText;
+                    lock (stderrLock) { stderrText = stderrBuffer.ToString().Trim(); }
+                    return Result.Failure(
+                        string.IsNullOrEmpty(stderrText)
+                            ? $"Audio sink process exited with code {process.ExitCode}."
+                            : $"Audio sink process exited with code {process.ExitCode}: {stderrText}");
+                }
                 return Result.Success();
             }
             catch (OperationCanceledException)

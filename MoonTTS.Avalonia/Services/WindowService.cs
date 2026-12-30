@@ -141,8 +141,9 @@ public class WindowService : IWindowService
         if (!config.RememberPosition)
             return;
 
-        config.PosX = e.Point.X;
-        config.PosY = e.Point.Y;
+        var updatedConfig = config.Clone();
+        updatedConfig.PosX = e.Point.X;
+        updatedConfig.PosY = e.Point.Y;
 
         /* Cancel-only on superseded debounce; each task clears the field under _posSaveLock before disposing */
         CancellationTokenSource cts;
@@ -161,7 +162,7 @@ public class WindowService : IWindowService
             {
                 await Task.Delay(300, token);
                 if (!token.IsCancellationRequested)
-                    _settingsManager.SaveAppConfig(config);
+                    _settingsManager.SaveAppConfig(updatedConfig);
             }
             catch (OperationCanceledException)
             {
@@ -314,9 +315,10 @@ public class WindowService : IWindowService
             var finalPos = _mainWindow.IsVisible ? _mainWindow.Position : _lastPos;
             if (finalPos != default)
             {
-                config.PosX = finalPos.X;
-                config.PosY = finalPos.Y;
-                _settingsManager.SaveAppConfig(config);
+                var updatedConfig = config.Clone();
+                updatedConfig.PosX = finalPos.X;
+                updatedConfig.PosY = finalPos.Y;
+                _settingsManager.SaveAppConfig(updatedConfig);
             }
         }
 
@@ -401,7 +403,7 @@ public class WindowService : IWindowService
         _settingsWindow.Activate();
     }
 
-    /* Flushes pending settings and hides the settings window if currently visible */
+    /* Flushes pending settings, hides the settings window, and restores keyboard focus to the main HUD input */
     public void HideSettingsWindow()
     {
         if (_settingsWindow != null)
@@ -410,7 +412,14 @@ public class WindowService : IWindowService
                 vm.FlushPendingSave();
 
             if (_settingsWindow.IsVisible)
+            {
                 _settingsWindow.Hide();
+                if (_mainWindow.IsVisible)
+                {
+                    _mainWindow.Activate();
+                    _mainWindow.FocusInputBox();
+                }
+            }
         }
     }
 

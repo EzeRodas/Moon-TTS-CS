@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Infrastructure.Daemon;
 
-namespace MoonTTS.CLI.commands.Daemon;
+namespace MoonTTS.CLI.Commands.Daemon;
 
 /* Stops the running background daemon */
 

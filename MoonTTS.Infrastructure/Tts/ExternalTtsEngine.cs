@@ -5,7 +5,6 @@ using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Audio;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
-using MoonTTS.Domain.Exceptions;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Engine.Protocol;
@@ -21,7 +20,6 @@ namespace MoonTTS.Infrastructure.Tts;
             CancellationToken cancellationToken) : Task<Result<ITtsEngine>>
         - ListVoices() : IReadOnlyList<VoiceInfo>
         - SynthesizeStreamAsync(string text, float? speedOverride, CancellationToken cancellationToken) : IAsyncEnumerable<ReadOnlyMemory<byte>>
-        - SynthesizeAsync(string text, float? speedOverride, CancellationToken cancellationToken) : Task<Result<byte[]>>
         - StartWorkerAsync(CancellationToken cancellationToken) : Task
         - EnsureWorkerAsync(CancellationToken cancellationToken) : Task<EngineProcess>
         - LoadVoicesAsync(CancellationToken cancellationToken) : Task<IReadOnlyList<VoiceInfo>>
@@ -46,12 +44,16 @@ public sealed class ExternalTtsEngine : ITtsEngine
 
     /* Serializes worker (re)starts after a crash */
     private readonly SemaphoreSlim _workerLock = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private EngineProcess? _process;
     private EngineMetadataMessage _metadata = new();
     private IReadOnlyList<VoiceInfo> _voices = Array.Empty<VoiceInfo>();
     private int _consecutiveRestarts;
     private long _lastRestartTick;
-    private bool _disposed;
+    private int _disposed;
+
+    /* Thread-safe flag indicating Dispose has started */
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     public AudioFormat OutputFormat => new(
         _metadata.AudioFormat.SampleRate,
@@ -59,7 +61,7 @@ public sealed class ExternalTtsEngine : ITtsEngine
         _metadata.AudioFormat.BitDepth);
 
     /* The worker started and loaded the model; a later crash is recovered on the next synthesis */
-    public bool IsAvailable => !_disposed && _process != null;
+    public bool IsAvailable => !IsDisposed && Volatile.Read(ref _process) != null;
 
     private EngineConfig CurrentConfig => _settings.GetEngineConfig(_model.Id);
 
@@ -152,46 +154,19 @@ public sealed class ExternalTtsEngine : ITtsEngine
         }
     }
 
-    /* Synthesizes text into a complete RIFF WAV byte array */
-    public async Task<Result<byte[]>> SynthesizeAsync(string text, float? speedOverride = null, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return Result<byte[]>.Failure("Text to speak is empty.");
-
-        /* Check if model is loaded */
-        if (!IsAvailable)
-            return Result<byte[]>.Failure(
-                new InvalidEngineException(
-                    "No TTS engine selected or model files are missing. Please select a model in settings before synthesizing."));
-
-        /* If that succeeds, check that a voice can be used */
-        if (ResolveVoice() == null)
-            return Result<byte[]>.Failure(new InvalidVoiceException("No voice selected."));
-
-        try
-        {
-            using var ms = new MemoryStream();
-            await foreach (var chunk in SynthesizeStreamAsync(text, speedOverride, cancellationToken).ConfigureAwait(false))
-            {
-                ms.Write(chunk.Span);
-            }
-            return Result<byte[]>.Success(WavWriter.CreateWav(ms.ToArray(), OutputFormat));
-        }
-        catch (EngineWorkerException ex)
-        {
-            return Result<byte[]>.Failure(ex.Message, ex);
-        }
-    }
-
     /* Launches the worker, validates its metadata and loads the model files */
     private async Task StartWorkerAsync(CancellationToken cancellationToken)
     {
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        CancellationToken effectiveToken = linkedCts.Token;
+        effectiveToken.ThrowIfCancellationRequested();
+
         var process = EngineProcess.Start(_engine);
         try
         {
             var metadata = await process.RequestJsonAsync(
                 EngineOpcode.GetMetadata, ReadOnlyMemory<byte>.Empty, EngineOpcode.MetadataResponse,
-                EngineProtocolJsonContext.Default.EngineMetadataMessage, MetadataTimeout, cancellationToken)
+                EngineProtocolJsonContext.Default.EngineMetadataMessage, MetadataTimeout, effectiveToken)
                 .ConfigureAwait(false);
 
             if (!string.Equals(metadata.EngineId, _engine.Id, StringComparison.Ordinal))
@@ -213,11 +188,17 @@ public sealed class ExternalTtsEngine : ITtsEngine
             await process.RequestAsync(
                 EngineOpcode.LoadModel,
                 JsonSerializer.SerializeToUtf8Bytes(loadRequest, EngineProtocolJsonContext.Default.LoadModelRequest),
-                EngineOpcode.ModelLoaded, LoadModelTimeout, cancellationToken)
+                EngineOpcode.ModelLoaded, LoadModelTimeout, effectiveToken)
                 .ConfigureAwait(false);
 
+            if (IsDisposed)
+            {
+                process.Dispose();
+                throw new ObjectDisposedException(nameof(ExternalTtsEngine));
+            }
+
             _metadata = metadata;
-            _process = process;
+            Volatile.Write(ref _process, process);
         }
         catch
         {
@@ -229,14 +210,19 @@ public sealed class ExternalTtsEngine : ITtsEngine
     /* Returns a live worker, restarting it with crash-loop protection if it crashed since the last request */
     private async Task<EngineProcess> EnsureWorkerAsync(CancellationToken cancellationToken)
     {
-        var current = _process;
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+
+        var current = Volatile.Read(ref _process);
         if (current != null && !current.HasExited)
             return current;
 
-        await _workerLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        CancellationToken effectiveToken = linkedCts.Token;
+
+        await _workerLock.WaitAsync(effectiveToken).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (_process == null || _process.HasExited)
             {
                 long now = Environment.TickCount64;
@@ -251,15 +237,14 @@ public sealed class ExternalTtsEngine : ITtsEngine
                 _lastRestartTick = now;
 
                 AppLogger.Warning("ExternalTtsEngine", $"Restarting crashed engine worker '{_engine.Id}' (attempt {_consecutiveRestarts}/{MaxConsecutiveRestarts}).");
-                _process?.Dispose();
-                _process = null;
-                await StartWorkerAsync(cancellationToken).ConfigureAwait(false);
+                Interlocked.Exchange(ref _process, null)?.Dispose();
+                await StartWorkerAsync(effectiveToken).ConfigureAwait(false);
             }
-            return _process!;
+            return Volatile.Read(ref _process)!;
         }
         finally
         {
-            _workerLock.Release();
+            try { _workerLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -298,14 +283,35 @@ public sealed class ExternalTtsEngine : ITtsEngine
         return _voices.Count > 0 ? _voices[0].Id : null;
     }
 
-    /* Shuts the worker down and releases its channel */
+    /* Shuts the worker down, cancels any in-flight start, and releases its channel */
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
 
-        _process?.Dispose();
-        _process = null;
-        _workerLock.Dispose();
+        try { _disposeCts.Cancel(); } catch (ObjectDisposedException) { }
+        Interlocked.Exchange(ref _process, null)?.Dispose();
+
+        bool lockAcquired = false;
+        try
+        {
+            lockAcquired = _workerLock.Wait(500);
+            if (lockAcquired)
+                Interlocked.Exchange(ref _process, null)?.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            /* Already disposed */
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                try { _workerLock.Release(); } catch (ObjectDisposedException) { }
+                _workerLock.Dispose();
+            }
+
+            _disposeCts.Dispose();
+        }
     }
 }

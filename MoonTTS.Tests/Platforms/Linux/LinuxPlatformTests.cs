@@ -14,6 +14,7 @@ namespace MoonTTS.Tests.Platforms.Linux;
             - LinuxProcessRunner_RunCommand_CapturesStdoutOnSuccess()
             - LinuxProcessRunner_RunCommand_ReturnsFailureOnNonZeroExitCode()
             - LinuxProcessRunner_RunCommand_KillsProcessAndReturnsFailureOnTimeout()
+            - LinuxProcessRunner_StartStreamingSession_DetectsImmediateNonZeroExit()
 */
 
 /* Host-OS tests verifying Linux-specific factories, overlay lifecycle, and POSIX process runner behavior */
@@ -50,7 +51,7 @@ public sealed class LinuxPlatformTests
     public void LinuxProcessRunner_RunCommand_CapturesStdoutOnSuccess()
     {
         // Act
-        var result = LinuxProcessRunner.RunCommand("/bin/sh", "-c \"printf hello-moontts\"", timeoutMs: 3000);
+        var result = LinuxProcessRunner.RunCommand("/bin/sh", ["-c", "printf hello-moontts"], timeoutMs: 3000);
 
         // Assert
         Assert.True(result.IsSuccess, result.ErrorMessage);
@@ -62,7 +63,7 @@ public sealed class LinuxPlatformTests
     public void LinuxProcessRunner_RunCommand_ReturnsFailureOnNonZeroExitCode()
     {
         // Act
-        var result = LinuxProcessRunner.RunCommand("/bin/sh", "-c \"echo boom >&2; exit 7\"", timeoutMs: 3000);
+        var result = LinuxProcessRunner.RunCommand("/bin/sh", ["-c", "echo boom >&2; exit 7"], timeoutMs: 3000);
 
         // Assert
         Assert.True(result.IsFailure);
@@ -74,10 +75,22 @@ public sealed class LinuxPlatformTests
     public void LinuxProcessRunner_RunCommand_KillsProcessAndReturnsFailureOnTimeout()
     {
         // Act
-        var result = LinuxProcessRunner.RunCommand("/bin/sh", "-c \"sleep 10\"", timeoutMs: 150);
+        var result = LinuxProcessRunner.RunCommand("/bin/sh", ["-c", "sleep 10"], timeoutMs: 150);
 
         // Assert
         Assert.True(result.IsFailure);
         Assert.Contains("timed out", result.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /* Verifies StartStreamingSession detects immediate non-zero exit so callers can fall back cleanly */
+    [OsFact(TargetOs.Linux)]
+    public void LinuxProcessRunner_StartStreamingSession_DetectsImmediateNonZeroExit()
+    {
+        // Act
+        var result = LinuxProcessRunner.StartStreamingSession("/bin/sh", ["-c", "echo badsink >&2; exit 42"]);
+
+        // Assert
+        Assert.True(result.IsFailure);
+        Assert.Contains("42", result.ErrorMessage ?? string.Empty);
     }
 }

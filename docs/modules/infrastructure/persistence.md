@@ -92,13 +92,13 @@ Source-generation options on `AppJsonContext`: `WriteIndented = true`, `ReadComm
 ## 4. Domain & Technical Invariants
 
 - **AOT Zero-Reflection Serialization:** All JSON reads and writes in `JsonConfigurationRepository` pass explicit `JsonTypeInfo<T>` instances from `AppJsonContext.Default`. `AppJsonContext` is the single `JsonSerializerContext` registering persistence models, `UiStrings`, and daemon IPC DTOs.
-- **Atomic File Persistence:** Every write flows through `SaveInternal<T>`, writing to a PID- and GUID-scoped `.tmp` file in the target directory, flushing OS buffers (`Flush(flushToDisk: true)`), and committing via `File.Move(..., overwrite: true)`.
+- **Atomic File Persistence:** Every write delegates to `AtomicFileWriter.WriteAtomic` (`MoonTTS.Core.Utilities.AtomicFileWriter`), writing to a PID- and GUID-scoped `.tmp` file in the target directory, flushing OS buffers (`Flush(flushToDisk: true)`), and committing via `File.Move(..., overwrite: true)`.
 - **Non-Caching `IPathProvider` Resolution:** `_pathProvider.GetConfigDirectory()` is queried on every `LoadInternal` and `SaveInternal` invocation rather than cached in a field, allowing dynamic directory resolution (e.g., isolated test directories or runtime path changes).
 - **`PathSanitizer` Confinement:** Dynamic path segments derived from user or engine data are sanitized before composing relative paths:
   - `GetActiveProfileFolder()` passes the chosen `FolderName` through `PathSanitizer.SanitizeFolderName` so hotkey files remain confined under `audio/profiles/`.
   - `GetEngineConfigPath(ModelId)` passes both `model.EngineId` and `model.ModelName` through `PathSanitizer.SanitizeFolderName` (unless `model.IsUnselected`, which maps to `"unselected"` / `"unselected"`).
 - **Case-Insensitive Profile Lookup:** `GetActiveProfileFolder()` matches `ProfileData.ActiveProfileName` against `ProfileData.Profiles[i].Name` using `StringComparison.OrdinalIgnoreCase`. If no profile matches, it falls back to `ProfileData.Profiles[0].FolderName`; if the list is null or empty, it returns `"Default"`.
-- **`Result` vs. Exception Behavior:** `IPathProvider.GetConfigDirectory()` returns a `Result<string>` which is checked via `dirResult.IsFailure` (logged via `AppLogger.Error`, never thrown). However, `JsonConfigurationRepository`'s own public methods return `void` (not `Result`): `LoadInternal` catches and quarantines all exceptions returning `default`, while `SaveInternal` rethrows I/O or serialization exceptions after cleaning up its `.tmp` file.
+- **`Result` Returns, Cloned Configs & Selective Quarantine:** All 7 mutators on `IConfigurationRepository` return `Result` and update in-memory state/fire `*Changed` events **only** when disk persistence succeeds. `SaveAppConfig` clones `AppConfig` and `GetEngineConfig`/`SaveEngineConfig` clone `EngineConfig`. `LoadInternal` retries transient `IOException` up to 3× (`15 ms` / `30 ms`) and quarantines `.corrupt.<timestamp>.bak` **only** on `JsonException`.
 
 ## 5. Concurrency, Locking, Cancellation & Lifecycle
 
@@ -138,7 +138,7 @@ Source-generation options on `AppJsonContext`: `WriteIndented = true`, `ReadComm
 - **Architecture & Storage Tree:** See [Native AOT, Persistence & Model Lifecycle](../../architecture/native-aot-and-persistence.md) for the complete on-disk layout (`engine configurations/<engineId>/<modelName>.json`) and AOT serialization matrix.
 - **Verified Zero-Reflection Consumers:** [`LocalizationService`](../avalonia/shell-and-services.md) (`UiStrings`) and [`DaemonServer` / `DaemonClient`](daemon.md) (`DaemonRequest`, `DaemonResponse`, `AudioFormat`) all consume `AppJsonContext.Default` metadata directly with zero reflection fallback.
 - **Known Behavioral Caveats:**
-  - `IConfigurationRepository` save methods return `void` (not `Result`); when `GetConfigDirectory()` fails, `SaveInternal` logs via `AppLogger.Error` and returns after updating in-memory state, while disk I/O exceptions clean up `.tmp` and rethrow.
+  - `IConfigurationRepository` mutators return `Result` and only mutate in-memory state / emit events after successful atomic writes via `AtomicFileWriter`.
   - On first run with no `profiles.json`, `LoadAll()` seeds `"Default"` via `SaveProfileData` (firing `ProfilesChanged`) and fires `ProfilesChanged` again at the end of `LoadAll()`.
   - `GetEngineConfig` caches a default `EngineConfig()` in `_engineConfigs` on read miss/error until the next `LoadAll()` or `SaveEngineConfig()`.
   - `SetActiveProfile` falls back to `Profiles[0]` in `GetActiveProfileFolder()` if the requested name is not present in `ProfileData.Profiles`.

@@ -83,7 +83,7 @@ public class LinuxAudioStreamer : ILinuxAudioBackend
         return StartSinkSession(normalizedSink, format, _commandRunner);
     }
 
-    /* Spawns an audio sink playback session (paplay with pw-play fallback) configured for raw PCM stdin streaming */
+    /* Spawns an audio sink playback session using ArgumentList, preferring pw-play for numeric WirePlumber IDs */
     public static Result<IAudioSinkSession> StartSinkSession(
         string? targetSink,
         AudioFormat format,
@@ -95,30 +95,61 @@ public class LinuxAudioStreamer : ILinuxAudioBackend
         string paplayFormat = ResolvePaplayFormat(format.BitDepth);
         string pwFormat = ResolvePwPlayFormat(format.BitDepth);
 
-        string? escapedSink = string.IsNullOrEmpty(targetSink)
-            ? null
-            : targetSink.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
-        /* Tries launching paplay with raw pcm parameters */
-        string paplayArgs = string.IsNullOrEmpty(escapedSink)
-            ? $"--raw --rate={sampleRate} --channels={channels} --latency-msec=50 --format={paplayFormat} /dev/stdin"
-            : $"--raw --rate={sampleRate} --channels={channels} --latency-msec=50 --format={paplayFormat} -d \"{escapedSink}\" /dev/stdin";
-
-        var paplayResult = runner.StartStreamingSession("paplay", paplayArgs);
-        if (paplayResult.IsSuccess && paplayResult.Value != null)
+        var paplayArgs = new List<string>
         {
-            return paplayResult;
+            "--raw",
+            $"--rate={sampleRate}",
+            $"--channels={channels}",
+            "--latency-msec=50",
+            $"--format={paplayFormat}"
+        };
+        if (!string.IsNullOrEmpty(targetSink))
+        {
+            paplayArgs.Add("-d");
+            paplayArgs.Add(targetSink);
         }
-        
-        /* Fallback to pw-play if paplay doesn't work */
-        string pwArgs = string.IsNullOrEmpty(escapedSink)
-            ? $"--raw --rate {sampleRate} --channels {channels} --format {pwFormat} -"
-            : $"--raw --rate {sampleRate} --channels {channels} --format {pwFormat} --target \"{escapedSink}\" -";
+        paplayArgs.Add("/dev/stdin");
 
-        var pwResult = runner.StartStreamingSession("pw-play", pwArgs);
-        if (pwResult.IsSuccess && pwResult.Value != null)
+        var pwArgs = new List<string>
         {
-            return pwResult;
+            "--raw",
+            "--rate",
+            sampleRate.ToString(),
+            "--channels",
+            channels.ToString(),
+            "--format",
+            pwFormat
+        };
+        if (!string.IsNullOrEmpty(targetSink))
+        {
+            pwArgs.Add("--target");
+            pwArgs.Add(targetSink);
+        }
+        pwArgs.Add("-");
+
+        bool preferPipeWire = !string.IsNullOrEmpty(targetSink) && targetSink.All(char.IsAsciiDigit);
+        Result<IAudioSinkSession> paplayResult;
+        Result<IAudioSinkSession> pwResult;
+
+        if (preferPipeWire)
+        {
+            pwResult = runner.StartStreamingSession("pw-play", pwArgs);
+            if (pwResult.IsSuccess && pwResult.Value != null)
+                return pwResult;
+
+            paplayResult = runner.StartStreamingSession("paplay", paplayArgs);
+            if (paplayResult.IsSuccess && paplayResult.Value != null)
+                return paplayResult;
+        }
+        else
+        {
+            paplayResult = runner.StartStreamingSession("paplay", paplayArgs);
+            if (paplayResult.IsSuccess && paplayResult.Value != null)
+                return paplayResult;
+
+            pwResult = runner.StartStreamingSession("pw-play", pwArgs);
+            if (pwResult.IsSuccess && pwResult.Value != null)
+                return pwResult;
         }
 
         return Result<IAudioSinkSession>.Failure(

@@ -69,10 +69,12 @@ public sealed class SettingsManagerTests : IDisposable
 
         // Assert
         Assert.True(result.IsSuccess);
-        Assert.Same(newConfig, _repo.AppConfig);
-        Assert.Same(newConfig, _sut.CurrentAppConfig);
+        Assert.NotSame(newConfig, _repo.AppConfig);
+        Assert.Same(_repo.AppConfig, _sut.CurrentAppConfig);
+        Assert.False(_sut.CurrentAppConfig.AlwaysOnTop);
         Assert.Equal(42, _sut.CurrentAppConfig.PrimaryVolume);
         Assert.Equal("es", _sut.CurrentAppConfig.Language);
+        Assert.Equal(newConfig.CustomModelsDirectory, _sut.CurrentAppConfig.CustomModelsDirectory);
         Assert.Equal(1, settingsChangedCount);
     }
 
@@ -95,8 +97,8 @@ public sealed class SettingsManagerTests : IDisposable
 
         // Assert
         Assert.True(result.IsSuccess);
-        Assert.Same(engineConfig, _repo.GetEngineConfig(model));
-        Assert.Same(engineConfig, _sut.GetEngineConfig(model));
+        Assert.NotSame(engineConfig, _repo.GetEngineConfig(model));
+        Assert.NotSame(engineConfig, _sut.GetEngineConfig(model));
         Assert.Equal("af_bella", _sut.GetEngineConfig(model).VoiceId);
         Assert.Equal(1.25f, _sut.GetEngineConfig(model).Speed);
         Assert.Equal(1, settingsChangedCount);
@@ -132,7 +134,7 @@ public sealed class SettingsManagerTests : IDisposable
         EngineConfig actualB = _sut.GetEngineConfig(modelB);
 
         // Assert
-        Assert.Same(configA, actualA);
+        Assert.NotSame(configA, actualA);
         Assert.Equal("bf_emma", actualA.VoiceId);
         Assert.Equal(1.4f, actualA.Speed);
         Assert.Equal(string.Empty, actualB.VoiceId);

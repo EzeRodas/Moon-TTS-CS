@@ -15,7 +15,7 @@ namespace MoonTTS.Infrastructure.OS.Windows;
         - LibWin32
 */
 
-public class WindowsShortcutHook : IGlobalShortcutHook
+public partial class WindowsShortcutHook : IGlobalShortcutHook
 {
     private Thread? _eventThread;
     private int _threadId;
@@ -191,44 +191,48 @@ public class WindowsShortcutHook : IGlobalShortcutHook
     /* Native C code that Windows expects to talk to */
     /* https://learn.microsoft.com/en-us/windows/win32/api/winuser/ , mainly RegisterHotKey */
 
-    private static class LibWin32
+    private static partial class LibWin32
     {
         public const uint WM_QUIT = 0x0012;
         public const uint WM_HOTKEY = 0x0312;
         public const uint WM_WAKEUP = 0x8001;
         public const uint MOD_ALT = 0x0001;
-        public const uint MOD_CONTROL= 0x0002;
+        public const uint MOD_CONTROL = 0x0002;
         public const uint MOD_SHIFT = 0x0004;
         public const uint MOD_WIN = 0x0008;
         public const uint MOD_NOREPEAT = 0x4000;
-        
-        [DllImport("user32.dll")]
-        public static extern bool AllowSetForegroundWindow(uint dwProcessId);
 
-        [DllImport("user32.dll")]
-        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-        
-        [DllImport("user32.dll")]
-        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool AllowSetForegroundWindow(uint dwProcessId);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
-        
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern bool PeekMessage(
-            out MSG lpMsg, 
-            IntPtr hWnd, 
-            uint wMsgFilterMin, 
-            uint wMsgFilterMax, 
-            uint wRemoveMsg
-            );
-        
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern bool PostThreadMessage(int idThread, uint Msg, IntPtr wParam, IntPtr lParam);
-        
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [LibraryImport("user32.dll", EntryPoint = "GetMessageW")]
+        public static partial int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [LibraryImport("user32.dll", EntryPoint = "PeekMessageW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool PeekMessage(
+            out MSG lpMsg,
+            IntPtr hWnd,
+            uint wMsgFilterMin,
+            uint wMsgFilterMax,
+            uint wRemoveMsg);
+
+        [LibraryImport("user32.dll", EntryPoint = "PostThreadMessageW")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool PostThreadMessage(int idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
         /* Exported by kernel32.dll, not user32.dll */
-        [DllImport("kernel32.dll")]
-        public static extern int GetCurrentThreadId();
+        [LibraryImport("kernel32.dll")]
+        public static partial int GetCurrentThreadId();
 
         [StructLayout(LayoutKind.Sequential)]
         public struct MSG

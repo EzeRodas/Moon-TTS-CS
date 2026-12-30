@@ -1,3 +1,4 @@
+using System.Text;
 using MoonTTS.Engine.Kitten;
 using Xunit;
 
@@ -15,6 +16,7 @@ namespace MoonTTS.Tests.Engines;
             - HindiFlapInsideWordRegex_WithFlapInsideWordVsBeforePunctuation_ReplacesOnlyInsideWord(string input, string expected)
             - ClauseOrTokenRegex_WithEnglishSentence_SplitsIntoClausesWhitespaceAndPunctuation()
             - ClauseOrTokenRegex_WithHindiDevanagariAndNfdAccents_KeepsCombiningMarksInsideWords()
+            - HindiFlapWordRegex_AfterNfcNormalization_MatchesDecomposedDevanagariFlap()
 */
 
 /* Unit tests for pure C# language checks, tokenization, IPA post-processing, and regex helpers in EspeakPhonemizer */
@@ -223,5 +225,18 @@ public sealed class EspeakPhonemizerTests
         // Assert
         Assert.Equal(new[] { "नमस्ते दुनिया" }, hindiTokens);
         Assert.Equal(new[] { "cafe\u0301" }, nfdTokens);
+    }
+
+    /* Verifies NFC normalization preserves Devanagari flap detection and composes NFD Latin accents */
+    [Fact]
+    public void HindiFlapWordRegex_AfterNfcNormalization_MatchesDecomposedDevanagariFlap()
+    {
+        // Arrange
+        string nfdLatin = "cafe\u0301".Normalize(NormalizationForm.FormC);
+        string normalizedHindi = "\u0921\u093c".Normalize(NormalizationForm.FormC);
+
+        // Assert
+        Assert.Equal("café", nfdLatin);
+        Assert.Matches(EspeakPhonemizer.HindiFlapWordRegex(), normalizedHindi);
     }
 }

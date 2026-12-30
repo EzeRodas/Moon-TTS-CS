@@ -28,9 +28,52 @@
     <None Include="engine.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Removes unexposed voices-zh speaker embeddings (~51.5 MB) from both build and publish output directories -->
+  <!-- Copies v1.0 and curated v1.1-zh speaker embeddings next to the published worker -->
+  <Target Name="CopyVoicesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <VoiceFiles Include="$(TargetDir)voices\*.npy" />
+      <ZhVoiceFiles Include="$(TargetDir)voices\voices-zh\*.npy" />
+    </ItemGroup>
+    <Copy SourceFiles="@(VoiceFiles)"
+          DestinationFolder="$(PublishDir)voices"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(TargetDir)voices')" />
+    <Copy SourceFiles="@(ZhVoiceFiles)"
+          DestinationFolder="$(PublishDir)voices\voices-zh"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(TargetDir)voices\voices-zh')" />
+  </Target>
+
+  <!-- Removes unexposed voices-zh speaker embeddings (~46 MB) while retaining the 11 curated v1.1-zh voices -->
   <Target Name="PruneUnusedKokoroVoices" AfterTargets="CopyContent;CopyVoicesToPublish">
-    <RemoveDir Directories="$(TargetDir)voices\voices-zh;$(PublishDir)voices\voices-zh" />
+    <ItemGroup>
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\af_maple.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\af_sol.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\bf_vale.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zf_001.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zf_002.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zf_003.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zf_004.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zm_009.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zm_010.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zm_011.npy" />
+      <_KeptZhVoices Include="$(TargetDir)voices\voices-zh\zm_012.npy" />
+      <_UnusedTargetZhVoices Include="$(TargetDir)voices\voices-zh\*" Exclude="@(_KeptZhVoices)" Condition="Exists('$(TargetDir)voices\voices-zh')" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\af_maple.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\af_sol.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\bf_vale.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zf_001.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zf_002.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zf_003.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zf_004.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zm_009.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zm_010.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zm_011.npy" />
+      <_KeptPublishZhVoices Include="$(PublishDir)voices\voices-zh\zm_012.npy" />
+      <_UnusedPublishZhVoices Include="$(PublishDir)voices\voices-zh\*" Exclude="@(_KeptPublishZhVoices)" Condition="'$(PublishDir)' != '' And Exists('$(PublishDir)voices\voices-zh')" />
+    </ItemGroup>
+    <Delete Files="@(_UnusedTargetZhVoices)" Condition="'@(_UnusedTargetZhVoices)' != ''" />
+    <Delete Files="@(_UnusedPublishZhVoices)" Condition="'@(_UnusedPublishZhVoices)' != ''" />
   </Target>
 
 </Project>

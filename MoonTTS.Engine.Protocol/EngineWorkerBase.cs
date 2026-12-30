@@ -41,6 +41,9 @@ public sealed class WorkerErrorException : Exception
    Owns binary frame dispatch, serialized stdout writes, background synthesis scheduling, and cancellation */
 public abstract class EngineWorkerBase : IDisposable
 {
+    /* Maximum PCM payload size per AudioChunk frame so large utterances stream smoothly without LOH spikes */
+    public const int MaxAudioChunkBytes = 64 * 1024;
+
     private readonly Stream _output;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Lock _ctsLock = new();
@@ -226,9 +229,29 @@ public abstract class EngineWorkerBase : IDisposable
         }
     }
 
-    /* Sends a raw PCM audio chunk frame to the host */
-    protected Task SendAudioChunkAsync(ReadOnlyMemory<byte> pcmBytes) =>
-        pcmBytes.IsEmpty ? Task.CompletedTask : SendAsync(EngineOpcode.AudioChunk, pcmBytes);
+    /* Sends raw PCM audio to the host, slicing buffers larger than MaxAudioChunkBytes on whole-frame boundaries */
+    protected async Task SendAudioChunkAsync(ReadOnlyMemory<byte> pcmBytes)
+    {
+        if (pcmBytes.IsEmpty)
+            return;
+
+        EngineAudioFormat format = GetMetadata().AudioFormat;
+        int bytesPerSample = Math.Max(1, format.BitDepth / 8);
+        int frameBytes = Math.Max(1, format.Channels * bytesPerSample);
+        int chunkLimit = Math.Max(frameBytes, (MaxAudioChunkBytes / frameBytes) * frameBytes);
+
+        if (pcmBytes.Length <= chunkLimit)
+        {
+            await SendAsync(EngineOpcode.AudioChunk, pcmBytes).ConfigureAwait(false);
+            return;
+        }
+
+        for (int offset = 0; offset < pcmBytes.Length; offset += chunkLimit)
+        {
+            int length = Math.Min(chunkLimit, pcmBytes.Length - offset);
+            await SendAsync(EngineOpcode.AudioChunk, pcmBytes.Slice(offset, length)).ConfigureAwait(false);
+        }
+    }
 
     /* Writes one protocol frame to stdout under the write lock */
     protected async Task SendAsync(EngineOpcode opcode, ReadOnlyMemory<byte> payload)

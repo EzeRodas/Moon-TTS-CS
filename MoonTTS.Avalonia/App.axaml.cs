@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -16,11 +14,9 @@ using MoonTTS.Core.Services;
 using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
-using MoonTTS.Infrastructure.Audio;
+using MoonTTS.Infrastructure;
 using MoonTTS.Infrastructure.Audio.Linux;
 using MoonTTS.Infrastructure.OS;
-using MoonTTS.Infrastructure.Persistence;
-using MoonTTS.Infrastructure.Tts;
 using UIDispatcher = Avalonia.Threading.Dispatcher;
 
 namespace MoonTTS.Avalonia;
@@ -102,7 +98,7 @@ public partial class App : Application
 
             /* Creates a virtual microphone for Linux in the background so UI startup never blocks on subprocesses */
             var config = settingsManager.CurrentAppConfig;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && config.CreateMicOnStartup)
+            if (OperatingSystem.IsLinux() && config.CreateMicOnStartup)
             {
                 _ = Task.Run(() =>
                 {
@@ -213,32 +209,9 @@ public partial class App : Application
         IClassicDesktopStyleApplicationLifetime desktop)
     {
         services.AddSingleton(desktop);
-        services.AddSingleton<IPathProvider, PlatformPathProvider>();
-        services.AddSingleton<IConfigurationRepository, JsonConfigurationRepository>();
-        services.AddSingleton<SettingsManager>();
-        services.AddSingleton<DictionaryManager>();
-        services.AddSingleton<HistoryManager>();
-        services.AddSingleton<ProfileManager>();
-        services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(15),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        })
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        });
+        services.AddMoonTtsCoreServices();
         services.AddSingleton<GlobalShortcutManager>();
         services.AddSingleton<IWindowOverlayHelper>(_ => WindowOverlayManager.Create());
-        services.AddSingleton<IModelRegistry, EngineCatalog>();
-        services.AddSingleton<EngineVoiceStore>();
-        services.AddSingleton<IModelDownloader, HttpModelDownloader>();
-        services.AddSingleton<DownloadManager>();
-        services.AddSingleton<IAudioPlayer>(_ => AudioPlayerManager.Create());
-        services.AddSingleton<ITtsEngineFactory, TtsEngineFactory>();
-        services.AddSingleton<ITtsEngineProvider, TtsEngineProvider>();
-        services.AddSingleton<TtsEngineProvider>(sp => (TtsEngineProvider)sp.GetRequiredService<ITtsEngineProvider>());
-        services.AddSingleton<ISpeechPipeline, SpeechPipeline>();
-        services.AddSingleton<HotkeyManager>();
 
         /* Presentation services and view models */
         services.AddSingleton<MainWindow>();

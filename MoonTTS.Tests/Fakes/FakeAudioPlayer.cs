@@ -13,11 +13,11 @@ namespace MoonTTS.Tests.Fakes;
             - PlayPcmCalls, StreamedChunks, LastStreamFormat
             - OnPlayPcmAsync, OnStreamPcmAsync, OnStop
             - GetAvailableDevices() : Result<List<AudioDeviceInfo>>
-            - SetOutputDevices(string? primaryDeviceId, string? secondaryMonitorDeviceId) : Result
+            - SetOutputDevices(string? primaryDeviceId, string? monitorDeviceId) : Result
             - SetVolume(int? primaryVolume, int? monitorVolume) : void
             - PlayPcmAsync(...) : Task<Result>
             - StreamPcmAsync(...) : Task<Result>
-            - Pause() / Resume() / Stop() : void
+            - Pause() / Resume() / Stop() / Dispose() : void
 */
 
 /* Recording IAudioPlayer fake with overridable playback behavior */
@@ -26,6 +26,7 @@ public sealed class FakeAudioPlayer : IAudioPlayer
     private int _pauseCount;
     private int _resumeCount;
     private int _stopCount;
+    private int _disposeCount;
     private int _setOutputDevicesCount;
 
     /* Primary device id passed to the last SetOutputDevices call */
@@ -48,6 +49,9 @@ public sealed class FakeAudioPlayer : IAudioPlayer
 
     /* Number of Stop calls */
     public int StopCount => Volatile.Read(ref _stopCount);
+
+    /* Number of Dispose calls */
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
 
     /* Number of SetOutputDevices calls */
     public int SetOutputDevicesCount => Volatile.Read(ref _setOutputDevicesCount);
@@ -78,11 +82,11 @@ public sealed class FakeAudioPlayer : IAudioPlayer
         });
 
     /* Records the requested devices */
-    public Result SetOutputDevices(string? primaryDeviceId = IAudioPlayer.KeepCurrent, string? secondaryMonitorDeviceId = IAudioPlayer.KeepCurrent)
+    public Result SetOutputDevices(string? primaryDeviceId = IAudioPlayer.KeepCurrent, string? monitorDeviceId = IAudioPlayer.KeepCurrent)
     {
         Interlocked.Increment(ref _setOutputDevicesCount);
         LastPrimaryDeviceId = primaryDeviceId;
-        LastMonitorDeviceId = secondaryMonitorDeviceId;
+        LastMonitorDeviceId = monitorDeviceId;
         return Result.Success();
     }
 
@@ -128,4 +132,7 @@ public sealed class FakeAudioPlayer : IAudioPlayer
         Interlocked.Increment(ref _stopCount);
         OnStop?.Invoke();
     }
+
+    /* Counts disposal without throwing */
+    public void Dispose() => Interlocked.Increment(ref _disposeCount);
 }

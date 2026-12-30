@@ -5,6 +5,7 @@ namespace MoonTTS.Engine.Kitten;
 
 /* File Structure:
         - Load(string npzFilePath) : Dictionary<string, float[]>
+        - GetStyleVectorMemory(Dictionary<string, float[]> voices, string voiceKey, int tokenCount) : ReadOnlyMemory<float>
         - GetStyleVector(Dictionary<string, float[]> voices, string voiceKey, int tokenCount) : float[]
 */
 
@@ -12,6 +13,7 @@ namespace MoonTTS.Engine.Kitten;
 public static class NpzVoiceLoader
 {
     private const int EmbeddingDim = 256;
+    private static readonly float[] s_zeroEmbedding = new float[EmbeddingDim];
 
     /* Parses all (N, 256) .npy float matrices inside the .npz archive */
     public static Dictionary<string, float[]> Load(string npzFilePath)
@@ -82,21 +84,22 @@ public static class NpzVoiceLoader
         return result;
     }
 
-    /* Slices a 256-dimensional style vector at Clamp(tokenCount - 1, 0, packRows - 1) matching KittenTTS 2.0 */
-    public static float[] GetStyleVector(Dictionary<string, float[]> voices, string voiceKey, int tokenCount)
+    /* Returns a zero-copy 256-float style vector slice at Clamp(tokenCount - 1, 0, packRows - 1) matching KittenTTS 2.0 */
+    public static ReadOnlyMemory<float> GetStyleVectorMemory(Dictionary<string, float[]> voices, string voiceKey, int tokenCount)
     {
         if (!voices.TryGetValue(voiceKey, out float[]? matrix) || matrix == null || matrix.Length < EmbeddingDim)
         {
             matrix = voices.Values.FirstOrDefault();
             if (matrix == null || matrix.Length < EmbeddingDim)
-                return new float[EmbeddingDim];
+                return s_zeroEmbedding;
         }
 
         int maxIndex = (matrix.Length / EmbeddingDim) - 1;
         int rowIndex = tokenCount <= 1 ? 0 : Math.Min(tokenCount - 1, maxIndex);
-
-        float[] style = new float[EmbeddingDim];
-        Array.Copy(matrix, rowIndex * EmbeddingDim, style, 0, EmbeddingDim);
-        return style;
+        return matrix.AsMemory(rowIndex * EmbeddingDim, EmbeddingDim);
     }
+
+    /* Slices a 256-dimensional style vector copy at Clamp(tokenCount - 1, 0, packRows - 1) matching KittenTTS 2.0 */
+    public static float[] GetStyleVector(Dictionary<string, float[]> voices, string voiceKey, int tokenCount) =>
+        GetStyleVectorMemory(voices, voiceKey, tokenCount).ToArray();
 }

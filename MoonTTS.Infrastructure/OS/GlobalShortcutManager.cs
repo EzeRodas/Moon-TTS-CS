@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Infrastructure.OS.Linux.Wayland;
@@ -17,15 +16,15 @@ public class GlobalShortcutManager :IDisposable
     public async Task InitializeAsync()
     {
         /* Detects the OS and instantiates the correct hook */
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (OperatingSystem.IsWindows())
         {
             _osHook = new WindowsShortcutHook();
         } 
-        else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        else if (OperatingSystem.IsMacOS())
         {
             _osHook = new MacShortcutHook();
         }
-        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        else if (OperatingSystem.IsLinux())
         {
             /* Sub-check to see if it's an instance of X11 or Wayland */
             string? waylandDisplay = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");

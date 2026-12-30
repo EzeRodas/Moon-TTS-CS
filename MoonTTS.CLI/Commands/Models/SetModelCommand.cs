@@ -4,19 +4,24 @@ using MoonTTS.CLI.Utilities;
 using MoonTTS.Core.Services;
 using MoonTTS.Domain.Interfaces;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
-/* Sets the current active model */
+/* File Structure:
+        - SetModelCommand (Class)
+            - Build(IServiceProvider services) : Command
+*/
 
+/* Sets the current active model directly in settings.json without spawning an ONNX worker process */
 public static class SetModelCommand
 {
+    /* Constructs the 'model set' CLI command */
     public static Command Build(IServiceProvider services)
     {
         var command = new Command("set", "Sets the active TTS model.");
         var modelArg = new Argument<string>("model") { Description = "The name of the model to activate." };
         command.Add(modelArg);
 
-        command.SetAction(async (parseResult, cancellationToken) =>
+        command.SetAction(parseResult =>
         {
             string modelInput = parseResult.GetValue(modelArg) ?? string.Empty;
             var modelRegistry = services.GetRequiredService<IModelRegistry>();
@@ -38,15 +43,17 @@ public static class SetModelCommand
                 return 1;
             }
 
-            var engineProvider = services.GetRequiredService<ITtsEngineProvider>();
-            var result = await engineProvider.SwitchModelAsync(model.Id, cancellationToken);
+            var settingsManager = services.GetRequiredService<SettingsManager>();
+            var updatedConfig = settingsManager.CurrentAppConfig.Clone();
+            updatedConfig.ActiveModel = model.Id;
 
-            if (result.IsFailure)
+            var saveResult = settingsManager.SaveAppConfig(updatedConfig);
+            if (saveResult.IsFailure)
             {
-                Terminal.Error($"Failed: {result.ErrorMessage}");
+                Terminal.Error($"Failed: {saveResult.ErrorMessage}");
                 return 1;
             }
-            
+
             Terminal.Success($"Successfully switched active model to: {model.Id}");
             return 0;
         });

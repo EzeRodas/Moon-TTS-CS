@@ -22,7 +22,7 @@ namespace MoonTTS.Infrastructure.OS.Windows;
    taskbar behind it. When the HUD takes focus, explorer.exe would raise the taskbar again unless the HUD is
    marked as a fullscreen window through ITaskbarList2::MarkFullscreenWindow, which is what this helper does.
    Only documented shell / user32 APIs of the Moon-TTS own windows are used; nothing touches other processes. */
-public sealed class WindowsWindowOverlayHelper : IWindowOverlayHelper, IDisposable
+public sealed partial class WindowsWindowOverlayHelper : IWindowOverlayHelper, IDisposable
 {
     /* Foreground window before the HUD was shown, focus is handed back to it when the HUD hides */
     private nint _previousForegroundWindow;
@@ -239,7 +239,7 @@ public sealed class WindowsWindowOverlayHelper : IWindowOverlayHelper, IDisposab
     /* Native C code that Windows expects to talk to */
     /* https://learn.microsoft.com/en-us/windows/win32/api/winuser/ */
 
-    private static class LibWin32
+    private static partial class LibWin32
     {
         public const int GWL_EXSTYLE = -20;
         public const int GWLP_HWNDPARENT = -8; /* Sets the owner (not the parent) of a top-level window */
@@ -264,50 +264,57 @@ public sealed class WindowsWindowOverlayHelper : IWindowOverlayHelper, IDisposab
         public static readonly Guid CLSID_TaskbarList = new("56FDF344-FD6D-11d0-958A-006097C9A090");
         public static readonly Guid IID_ITaskbarList2 = new("602D4995-B13A-429b-A66E-1935E44F4317");
 
-        [DllImport("user32.dll")]
-        public static extern nint GetForegroundWindow();
+        [LibraryImport("user32.dll")]
+        public static partial nint GetForegroundWindow();
 
-        [DllImport("user32.dll")]
-        public static extern bool BringWindowToTop(nint hWnd);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool BringWindowToTop(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern bool SetForegroundWindow(nint hWnd);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SetForegroundWindow(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern bool IsWindow(nint hWnd);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool IsWindow(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern bool IsWindowVisible(nint hWnd);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool IsWindowVisible(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern nint GetShellWindow();
+        [LibraryImport("user32.dll")]
+        public static partial nint GetShellWindow();
 
-        [DllImport("user32.dll")]
-        public static extern nint GetDesktopWindow();
+        [LibraryImport("user32.dll")]
+        public static partial nint GetDesktopWindow();
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern unsafe int GetClassNameW(nint hWnd, char* className, int maxCount);
+        [LibraryImport("user32.dll")]
+        public static unsafe partial int GetClassNameW(nint hWnd, char* className, int maxCount);
 
-        [DllImport("user32.dll")]
-        public static extern bool GetWindowRect(nint hWnd, out RECT rect);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool GetWindowRect(nint hWnd, out RECT rect);
 
-        [DllImport("user32.dll")]
-        public static extern nint MonitorFromWindow(nint hWnd, uint flags);
+        [LibraryImport("user32.dll")]
+        public static partial nint MonitorFromWindow(nint hWnd, uint flags);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern bool GetMonitorInfoW(nint hMonitor, ref MONITORINFO info);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool GetMonitorInfoW(nint hMonitor, ref MONITORINFO info);
 
-        [DllImport("user32.dll")]
-        public static extern nint GetWindowLongPtrW(nint hWnd, int index);
+        [LibraryImport("user32.dll")]
+        public static partial nint GetWindowLongPtrW(nint hWnd, int index);
 
-        [DllImport("user32.dll")]
-        public static extern nint SetWindowLongPtrW(nint hWnd, int index, nint newLong);
+        [LibraryImport("user32.dll")]
+        public static partial nint SetWindowLongPtrW(nint hWnd, int index, nint newLong);
 
-        [DllImport("user32.dll")]
-        public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
-        [DllImport("ole32.dll")]
-        public static extern int CoCreateInstance(ref Guid clsid, nint outer, uint context, ref Guid iid, out nint instance);
+        [LibraryImport("ole32.dll")]
+        public static partial int CoCreateInstance(ref Guid clsid, nint outer, uint context, ref Guid iid, out nint instance);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT

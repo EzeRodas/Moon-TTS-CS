@@ -20,7 +20,7 @@ public partial class LinuxDeviceEnumerator
         var runner = commandRunner ?? LinuxProcessRunner.Instance;
 
         /* Tries first with pactl */
-        var pactlRes = runner.RunCommand("pactl", "list sinks");
+        var pactlRes = runner.RunCommand("pactl", ["list", "sinks"]);
         if (pactlRes.IsSuccess && !string.IsNullOrWhiteSpace(pactlRes.Value))
         {
             var sinks = ParsePactlSinks(pactlRes.Value);
@@ -28,7 +28,7 @@ public partial class LinuxDeviceEnumerator
         }
         
         /* Fallback with wpctl */
-        var wpctlRes = runner.RunCommand("wpctl", "status");
+        var wpctlRes = runner.RunCommand("wpctl", ["status"]);
         if (wpctlRes.IsSuccess && !string.IsNullOrWhiteSpace(wpctlRes.Value))
         {
             var sinks = ParseWpctlSinks(wpctlRes.Value);

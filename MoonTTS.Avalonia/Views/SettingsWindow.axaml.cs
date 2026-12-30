@@ -37,6 +37,7 @@ public partial class SettingsWindow : Window
     public const double AdvancedHeight = 540;
 
     private MainWindow? _mainWindow;
+    private SettingsViewModel? _subscribedVm;
     
     /* Indicates whether the application is shutting down rather than hiding the settings window */
     public bool IsExiting { get; set; } = false;
@@ -54,6 +55,7 @@ public partial class SettingsWindow : Window
 
         Deactivated += OnWindowDeactivated;
         DataContextChanged += OnDataContextChanged;
+        Closed += OnWindowClosed;
         AddHandler(KeyDownEvent, OnWindowPreviewKeyDown, RoutingStrategies.Tunnel);
     }
 
@@ -118,16 +120,16 @@ public partial class SettingsWindow : Window
             comboBox.IsDropDownOpen = false;
 
         if (DataContext is SettingsViewModel vm)
-            vm.NavigateToEngineManagementCommand.Execute(null);
+            vm.ActivateUnavailableModel();
     }
 
-    /* Intercepts key presses during hotkey recording before any child controls process them */
+    /* Intercepts hotkey recording keys and handles contextual Escape dismissal across modes */
     private void OnWindowPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (
-            DataContext is SettingsViewModel vm
-            && (vm.IsRecordingToggleHotkey || vm.IsRecordingPhraseHotkey)
-        )
+        if (DataContext is not SettingsViewModel vm)
+            return;
+
+        if (vm.IsRecordingToggleHotkey || vm.IsRecordingPhraseHotkey)
         {
             if (e.Key == Key.Escape)
             {
@@ -169,7 +171,44 @@ public partial class SettingsWindow : Window
                 }
                 e.Handled = true;
             }
+            return;
         }
+
+        if (e.Key == Key.Escape)
+        {
+            if (vm.Hotkeys.IsEditingProfile)
+            {
+                vm.Hotkeys.CancelAddProfileCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (!string.IsNullOrEmpty(vm.ModelStatusMessage))
+            {
+                vm.ClearModelStatus();
+                e.Handled = true;
+            }
+            else if (vm.IsAdvancedView)
+            {
+                vm.IsAdvancedView = false;
+                e.Handled = true;
+            }
+        }
+    }
+
+    /* Allows keyboard users on a model ComboBox to press Enter on an unavailable model to open Engine Management */
+    private void OnModelRowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter && e.Key != Key.Space)
+            return;
+
+        if (sender is not Control { DataContext: ModelMetadata { IsUnavailable: true } } row)
+            return;
+
+        e.Handled = true;
+        if (row.FindAncestorOfType<ComboBox>() is { } comboBox)
+            comboBox.IsDropDownOpen = false;
+
+        if (DataContext is SettingsViewModel vm)
+            vm.ActivateUnavailableModel();
     }
 
     /* Checks if the key is purely a modifier or system/lock key that should not terminate recording */
@@ -238,17 +277,33 @@ public partial class SettingsWindow : Window
         base.OnClosing(e);
     }
 
-    /* Tracks ViewModel state changes */
+    /* Detaches previous ViewModel subscriptions to prevent leaks when DataContext swaps or window closes */
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm = null;
+        }
+
         if (DataContext is SettingsViewModel vm)
         {
-            vm.PropertyChanged -= OnViewModelPropertyChanged;
-            vm.PropertyChanged += OnViewModelPropertyChanged;
+            _subscribedVm = vm;
+            _subscribedVm.PropertyChanged += OnViewModelPropertyChanged;
         }
     }
 
-    /* Responds to IsAdvancedView toggles */
+    /* Ensures PropertyChanged subscriptions are released when the window is closed */
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribedVm = null;
+        }
+    }
+
+    /* Responds to IsAdvancedView toggles and moves keyboard focus to the first control of the target view */
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (
@@ -257,6 +312,13 @@ public partial class SettingsWindow : Window
         )
         {
             RepositionWindow(vm.IsAdvancedView);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (vm.IsAdvancedView)
+                    AdvGeneralNavBtn?.Focus();
+                else
+                    QuickModelCombo?.Focus();
+            }, DispatcherPriority.Input);
         }
     }
 
@@ -268,7 +330,9 @@ public partial class SettingsWindow : Window
 
         double targetWidth = isAdvanced ? AdvancedWidth : QuickWidth;
         double targetHeight = isAdvanced ? AdvancedHeight : QuickHeight;
-        double scaling = _mainWindow.RenderScaling > 0 ? _mainWindow.RenderScaling : 1.0;
+        var screen =
+            _mainWindow.Screens.ScreenFromWindow(_mainWindow) ?? _mainWindow.Screens.Primary;
+        double scaling = screen is { Scaling: > 0 } ? screen.Scaling : (_mainWindow.RenderScaling > 0 ? _mainWindow.RenderScaling : 1.0);
 
         Width = targetWidth;
         Height = targetHeight;
@@ -281,7 +345,7 @@ public partial class SettingsWindow : Window
         }
         else
         {
-            /* Advanced Settings: Horizontally centered with MainWindow (width 768px) */
+            /* Advanced Settings: Horizontally centered with MainWindow */
             int mainCenterX =
                 _mainWindow.Position.X + (int)Math.Round((_mainWindow.Width / 2.0) * scaling);
             targetX = mainCenterX - (int)Math.Round((targetWidth / 2.0) * scaling);
@@ -291,22 +355,22 @@ public partial class SettingsWindow : Window
         int targetY = _mainWindow.Position.Y - (int)Math.Round((targetHeight + 8) * scaling);
 
         /* Clamping within active monitor working area */
-        var screen =
-            _mainWindow.Screens.ScreenFromWindow(_mainWindow) ?? _mainWindow.Screens.Primary;
         if (screen != null)
         {
             var wa = screen.WorkingArea;
             int winWidthPx = (int)Math.Round(targetWidth * scaling);
+            int winHeightPx = (int)Math.Round(targetHeight * scaling);
 
             if (targetX + winWidthPx > wa.Right)
                 targetX = wa.Right - winWidthPx - (int)Math.Round(12 * scaling);
             if (targetX < wa.X)
                 targetX = wa.X + (int)Math.Round(12 * scaling);
 
-            /* If not enough room above HUD, flip to below HUD */
+            /* If not enough room above HUD, flip to below HUD and clamp vertically */
             if (targetY < wa.Y)
-                targetY =
-                    _mainWindow.Position.Y + (int)Math.Round((_mainWindow.Height + 8) * scaling);
+                targetY = _mainWindow.Position.Y + (int)Math.Round((_mainWindow.Height + 8) * scaling);
+            if (targetY + winHeightPx > wa.Bottom)
+                targetY = Math.Max(wa.Y, wa.Bottom - winHeightPx - (int)Math.Round(12 * scaling));
         }
 
         Position = new PixelPoint(targetX, targetY);

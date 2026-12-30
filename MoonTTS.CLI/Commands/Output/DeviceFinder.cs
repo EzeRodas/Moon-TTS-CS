@@ -1,6 +1,6 @@
 using MoonTTS.Domain.Entities;
 
-namespace MoonTTS.CLI.commands.Output;
+namespace MoonTTS.CLI.Commands.Output;
 
 /* Helper to get device by ID, name, or sub name */
 

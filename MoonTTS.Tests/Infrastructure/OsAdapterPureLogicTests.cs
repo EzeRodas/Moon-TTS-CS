@@ -17,6 +17,7 @@ namespace MoonTTS.Tests.Infrastructure;
             - WaylandShortcutHook_FormatForWayland_FormatsModifiersAndKeys(...)
             - WaylandShortcutHook_PortalShortcutId_RoundTripsLogicalIdContainingSeparator(...)
             - X11ShortcutHook_FormatForX11Keysym_FormatsKnownAndCustomKeys(...)
+            - XkbKeysymMapper_WaylandAndX11_ProduceIdenticalKeysymNames(...)
             - WindowsAudioPlayer_WhenAllOutputsDisabled_PlayAndStreamSucceedWithoutNativeCalls()
             - MacAudioPlayer_WhenAllOutputsDisabledOrEmptyPcm_HandlesPurePathsWithoutNativeCalls()
             - OverlayHelpers_WithZeroHandle_NoOpSafelyAndDisposeIdempotently()
@@ -137,6 +138,28 @@ public sealed class OsAdapterPureLogicTests
 
         // Assert
         Assert.Equal(expected, keysym);
+    }
+
+    /* Verifies Wayland and X11 shortcut formatters share identical keysym output via XkbKeysymMapper */
+    [Theory]
+    [InlineData("Enter")]
+    [InlineData("Esc")]
+    [InlineData("Space")]
+    [InlineData("PgUp")]
+    [InlineData("ArrowRight")]
+    [InlineData("F11")]
+    [InlineData("M")]
+    public void XkbKeysymMapper_WaylandAndX11_ProduceIdenticalKeysymNames(string key)
+    {
+        // Arrange
+        Assert.True(ShortcutCombo.TryParse($"Ctrl+{key}", out ShortcutCombo? combo));
+
+        // Act
+        string wayland = WaylandShortcutHook.FormatForWayland(combo!);
+        string x11 = X11ShortcutHook.FormatForX11Keysym(key);
+
+        // Assert
+        Assert.Equal($"CTRL+{x11}", wayland);
     }
 
     /* Verifies WindowsAudioPlayer pure state and disabled-output paths succeed without invoking WASAPI */

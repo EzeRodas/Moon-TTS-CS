@@ -30,9 +30,11 @@ public class WaylandShortcutHook : IGlobalShortcutHook
     private const string TriggerSeparator = "__";
     
     private readonly SemaphoreSlim _sessionLock = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private DBusConnection? _connection;
     private IDisposable? _activationWatcher;
-    private string? _sessionHandle;
+    private volatile string? _sessionHandle;
+    private int _disposed;
     
     /* Event for triggering shortcut actions */
     public event Action<string>? OnShortcutTriggered;
@@ -272,11 +274,11 @@ public class WaylandShortcutHook : IGlobalShortcutHook
         string sender = (_connection!.UniqueName ?? "").Replace(":", "").Replace(".", "_");
         string expectedReqPath = $"/org/freedesktop/portal/desktop/request/{sender}/{reqToken}";
 
-        var tcs = new TaskCompletionSource<Dictionary<string, VariantValue>>();
+        var tcs = new TaskCompletionSource<Dictionary<string, VariantValue>>(TaskCreationOptions.RunContinuationsAsynchronously);
         
         using var sub = await _connection
             .WatchSignalAsync<(uint ResponseCode, Dictionary<string, VariantValue> Results)>(
-                sender: null,
+                sender: "org.freedesktop.portal.Desktop",
                 path: expectedReqPath,
                 @interface: "org.freedesktop.portal.Request",
                 signal: "Response",
@@ -313,7 +315,8 @@ public class WaylandShortcutHook : IGlobalShortcutHook
             Console.WriteLine($"[WaylandShortcutHook] WARNING: Path mismatch! Expected: {expectedReqPath}, Actual: {actualReqPath}");
         }
 
-        using var cts = new CancellationTokenSource(timeoutMs);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        cts.CancelAfter(timeoutMs);
         return await tcs.Task.WaitAsync(cts.Token);
     }
 
@@ -327,35 +330,7 @@ public class WaylandShortcutHook : IGlobalShortcutHook
         if (combo.HasShift) parts.Add("SHIFT");
         if (combo.HasWin) parts.Add("LOGO");
 
-        string rawKey = combo.MainKey.Trim();
-        string key = rawKey.ToUpperInvariant() switch
-        {
-            "ENTER" or "RETURN" => "Return",
-            "ESC" or "ESCAPE" => "Escape",
-            "SPACE" => "space",
-            "TAB" => "Tab",
-            "BACKSPACE" => "BackSpace",
-            "DELETE" or "DEL" => "Delete",
-            "INSERT" or "INS" => "Insert",
-            "HOME" => "Home",
-            "END" => "End",
-            "PAGEUP" or "PAGE_UP" or "PGUP" => "Page_Up",
-            "PAGEDOWN" or "PAGE_DOWN" or "PGDN" => "Page_Down",
-            "UP" or "ARROWUP" => "Up",
-            "DOWN" or "ARROWDOWN" => "Down",
-            "LEFT" or "ARROWLEFT" => "Left",
-            "RIGHT" or "ARROWRIGHT" => "Right",
-            "PLUS" or "ADD" => "plus",
-            "MINUS" or "SUBTRACT" => "minus",
-            /* Function keys F1-F24 */
-            var k when k.Length > 1 && k[0] == 'F' && int.TryParse(k[1..], out _) => k,
-            /* Single alphanumeric character */
-            var k when k.Length == 1 => k.ToLowerInvariant(),
-            /* Preserve exact casing for other valid XKB keysym names */
-            _ => rawKey
-        };
-
-        parts.Add(key);
+        parts.Add(XkbKeysymMapper.ToKeysymName(combo.MainKey));
         return string.Join("+", parts);
     }
 
@@ -396,6 +371,10 @@ public class WaylandShortcutHook : IGlobalShortcutHook
     /* Disposes the listener and closes any active portal session with a bounded timeout so shutdown cannot deadlock */
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try { _disposeCts.Cancel(); } catch (ObjectDisposedException) { }
         _activationWatcher?.Dispose();
         try
         {
@@ -406,6 +385,7 @@ public class WaylandShortcutHook : IGlobalShortcutHook
             /* Ignore errors during shutdown */
         }
         _connection?.Dispose();
+        _disposeCts.Dispose();
         _sessionLock.Dispose();
     }
 }

@@ -3,14 +3,14 @@ using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
 
 namespace MoonTTS.Domain.Interfaces;
-public interface IAudioPlayer
+public interface IAudioPlayer : IDisposable
 {
     /* Indicator that a field should remain unchanged. Used as default in "set" methods */
     public const string KeepCurrent = "__keep_current__";
     
     /*Retrieving and setting of audio outputs*/
     Result<List<AudioDeviceInfo>> GetAvailableDevices();
-    Result SetOutputDevices(string? primaryDeviceId = KeepCurrent, string? secondaryMonitorDeviceId = KeepCurrent);
+    Result SetOutputDevices(string? primaryDeviceId = KeepCurrent, string? monitorDeviceId = KeepCurrent);
     
     void SetVolume(int? primaryVolume = null, int? monitorVolume = null);
     

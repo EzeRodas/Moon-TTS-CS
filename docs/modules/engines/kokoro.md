@@ -13,9 +13,9 @@
 - Declaring the `kokoro` engine manifest and its three downloadable ONNX model variants (`kokoro-v1.0`, `kokoro-v1.0-fp16`, `kokoro-v1.1-zh-fp16`) in [`engine.json`](../../../Engines/Kokoro/engine.json).
 - Hosting the `kokoro-worker` Native AOT executable entrypoint that hands control to `EngineWorkerRunner.RunAsync`.
 - Loading a requested `.onnx` model into `KokoroWavSynthesizer` with tuned single-utterance CPU `SessionOptions` and running a non-fatal warm-up pass.
-- Exposing the 54-entry Kokoro voice catalog (`KokoroVoices`) with display names and BCP-47 language codes derived from each voice ID prefix.
-- Executing serialized ONNX synthesis requests with cancellation safety, in-place de-clicking (`AudioDsp.ApplyDeClickingInPlace`), and returning a single 24 kHz mono 16-bit PCM chunk per request.
-- Pruning unexposed `voices-zh` speaker embeddings (~51.5 MB) during build and publish via the `PruneUnusedKokoroVoices` MSBuild target.
+- Exposing the Kokoro voice catalog (`KokoroVoices`), including the 54 standard IDs and 11 curated `ZhV11Ids` with `IsZhV11Model`, `GetIds`, and `Describe(modelId)` resolving display names and BCP-47 language codes.
+- Executing serialized ONNX synthesis requests with cancellation safety (`bool gateTransferred` + `finally` release), in-place de-clicking (`AudioDsp.ApplyDeClickingInPlace`), and returning a 24 kHz mono 16-bit PCM stream.
+- Copying top-level speaker embeddings via `CopyVoicesToPublish` and pruning unexposed `voices-zh` speaker embeddings (keeping the 11 `ZhV11Ids` `.npy` files) in `MoonTTS.Engine.Kokoro.csproj` (`PruneUnusedKokoroVoices`).
 
 ### Does NOT Own
 - Binary frame I/O, stdout-to-stderr redirection, message dispatch loop, or `EngineWorkerBase` / `EngineWorkerRunner` lifecycle — owned by [Engine Protocol](../engine-protocol.md).
@@ -29,11 +29,11 @@
 
 | File | Key Symbol(s) | Role |
 | :--- | :--- | :--- |
-| [`MoonTTS.Engine.Kokoro.csproj`](../../../Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj) | `kokoro-worker`, `PruneUnusedKokoroVoices` | `net10.0` Native AOT executable project referencing `MoonTTS.Engine.Protocol`, `KokoroSharp` `0.8.4`, and `Microsoft.ML.OnnxRuntime` `1.22.0`; copies `engine.json` and removes `voices\voices-zh` from build/publish outputs. |
+| [`MoonTTS.Engine.Kokoro.csproj`](../../../Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj) | `kokoro-worker`, `CopyVoicesToPublish`, `PruneUnusedKokoroVoices` | `net10.0` Native AOT executable project referencing `MoonTTS.Engine.Protocol`, `KokoroSharp` `0.8.4`, and `Microsoft.ML.OnnxRuntime` `1.22.0`; copies `engine.json` and top-level `voices\*.npy`, and prunes unused `voices-zh` files while retaining the 11 `ZhV11Ids` `.npy` embeddings. |
 | [`engine.json`](../../../Engines/Kokoro/engine.json) | `kokoro`, `kokoro-v1.0`, `kokoro-v1.0-fp16`, `kokoro-v1.1-zh-fp16` | Engine manifest placed alongside `kokoro-worker`; declares metadata, executable name, and model download URLs (`Lyrcaxis/KokoroSharpBinaries` `v2.0.0`). |
 | [`Program.cs`](../../../Engines/Kokoro/Program.cs) | Top-level entrypoint | Invokes `EngineWorkerRunner.RunAsync(output => new KokoroWorker(output))` and returns its exit code. |
-| [`KokoroWorker.cs`](../../../Engines/Kokoro/KokoroWorker.cs) | `KokoroWorker : EngineWorkerBase` | Implements `GetMetadata`, `ListVoices`, `LoadModelAsync`, `WarmUpSynthesizerAsync`, `SynthesizeAsync`, and `DisposeResources` around `KokoroWavSynthesizer` and `_inferenceGate`. |
-| [`KokoroVoices.cs`](../../../Engines/Kokoro/KokoroVoices.cs) | `KokoroVoices` (`Ids`, `Describe`, `GetLanguage`, `GetName`) | Static catalog of 54 voice preset IDs; maps leading letter prefix to BCP-47 language code and formats the suffix after `_` as a title-cased display name. |
+| [`KokoroWorker.cs`](../../../Engines/Kokoro/KokoroWorker.cs) | `KokoroWorker : EngineWorkerBase` | Implements `GetMetadata`, `ListVoices`, `LoadModelAsync`, `WarmUpSynthesizerAsync`, `SynthesizeAsync`, and `DisposeResources` (5 s wait on `_activeSynthTask`) around `KokoroWavSynthesizer` and `_inferenceGate`. |
+| [`KokoroVoices.cs`](../../../Engines/Kokoro/KokoroVoices.cs) | `KokoroVoices` (`Ids`, `ZhV11Ids`, `IsZhV11Model`, `GetIds`, `Describe(modelId)`, `GetLanguage`, `GetName`) | Static catalog of 54 standard voice preset IDs plus 11 curated `ZhV11Ids`; maps leading letter prefix to BCP-47 language code and formats the suffix after `_` as a title-cased display name. |
 
 ---
 
@@ -73,9 +73,7 @@
 ## 5. Concurrency, Locking, Cancellation & Lifecycle
 
 - **Single-Flight Inference Gate**: `_inferenceGate` (`new SemaphoreSlim(1, 1)`) serializes both model swaps in `LoadModelAsync` and inference calls in `SynthesizeAsync`, preventing concurrent access to the underlying `KokoroWavSynthesizer`.
-- **Cancellation Safety Without Overlapping Inference**: Because `KokoroWavSynthesizer.SynthesizeAsync` does not accept a `CancellationToken`, `KokoroWorker` wraps it with `.WaitAsync(cancellationToken)`. If `OperationCanceledException` fires while ONNX inference is still running, the catch block intentionally does **not** release `_inferenceGate` immediately; instead it attaches `synthTask.ContinueWith(_ => _inferenceGate.Release(), TaskScheduler.Default)` so the next request waits until the abandoned ONNX call finishes.
-- **Thread Settings**: `SessionOptions` pins `ExecutionMode = ORT_SEQUENTIAL`, `InterOpNumThreads = 1`, and `IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4)`.
-- **Disposal**: `DisposeResources()` disposes `_synthesizer` (if `IDisposable`), sets it to `null`, and disposes `_inferenceGate`.
+- **Cancellation Safety Without Gate Leak or UAF**: Because `KokoroWavSynthesizer.SynthesizeAsync` does not accept a `CancellationToken`, `KokoroWorker` tracks `bool gateTransferred` and wraps the call with `.WaitAsync(cancellationToken)`. If `OperationCanceledException` fires while ONNX inference is still running, ownership transfers to `synthTask.ContinueWith(_ => _inferenceGate.Release(), TaskScheduler.Default)`; otherwise `finally` releases `_inferenceGate`. `DisposeResources()` waits up to `5 s` on `_activeSynthTask` before disposing `_synthesizer` and `_inferenceGate`.
 
 ---
 
@@ -108,4 +106,4 @@
 - **Protocol & Installation:** See [`IPC-engine-model.md`](../../IPC-engine-model.md), [Implementing Engines Guide](../../guides/Implementing-Engines.md), and [Building Guide](../../guides/Building.md) for worker packaging and deployment into `<data>/Moon-TTS/engines/Kokoro`.
 - **Runtime Redirection Ownership:** `Program.cs` is a one-line delegation to `EngineWorkerRunner.RunAsync` in [`MoonTTS.Engine.Protocol`](../engine-protocol.md), which owns `Console.SetOut(Console.Error)` and the frame dispatch loop.
 - **Metadata Synchronization:** `EngineId` (`"kokoro"`), `EngineName`, and `Version` (`"1.0.0"`) are declared in both [`engine.json`](../../../Engines/Kokoro/engine.json) and `KokoroWorker.GetMetadata()` and must stay synchronized.
-- **`voices-zh` Pruning Note:** `PruneUnusedKokoroVoices` deletes `voices\voices-zh` (~51.5 MB of extra `v1.1-zh` speaker embeddings), keeping the 8 top-level `zf_*.npy` / `zm_*.npy` embeddings in `voices/` that match [`KokoroVoices.cs`](../../../Engines/Kokoro/KokoroVoices.cs).
+- **`voices-zh` Pruning Note:** `CopyVoicesToPublish` (moved from the deleted root `Directory.Build.targets`) and `PruneUnusedKokoroVoices` live inside `MoonTTS.Engine.Kokoro.csproj`, pruning unused `voices-zh` embeddings while retaining the 11 `ZhV11Ids` `.npy` files matching [`KokoroVoices.cs`](../../../Engines/Kokoro/KokoroVoices.cs).

@@ -77,9 +77,13 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     private bool _disposed;
     private readonly Lock _saveLock = new();
     private CancellationTokenSource? _saveDebounceCts;
-    private CancellationTokenSource? _statusCts;
+    private readonly TransientStatusBanner _statusBanner;
+    private CancellationTokenSource? _modelSwitchCts;
+    private long _modelSwitchVersion;
     private bool _hasPendingSave;
+    private MoonTTS.Domain.Entities.AppConfig? _pendingAppConfig;
     private ModelId? _pendingEngineModel;
+    private MoonTTS.Domain.Entities.EngineConfig? _pendingEngineConfig;
 
     /* Composed per-tab child ViewModels */
     public DictionarySettingsViewModel Dictionary { get; }
@@ -200,6 +204,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         _windowService = windowService;
         _downloadManager = downloadManager;
         _engineProvider = engineProvider;
+        _statusBanner = new TransientStatusBanner(msg => ModelStatusMessage = msg);
 
         Dictionary = new DictionarySettingsViewModel(dictManager, ShowModelStatus);
         History = new HistorySettingsViewModel(historyManager, speechPipeline, ShowModelStatus);
@@ -208,7 +213,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             downloadManager,
             UpdateAvailableModelDownloadState,
             EnsureModelUnloadedBeforeDeleteAsync,
-            RefreshVoicesAsync,
+            () => RefreshVoicesAsync(),
             OnEnginesRescanned,
             ShowModelStatus);
 
@@ -218,7 +223,10 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             LoadTtsEngines();
             EngineManagement.Load();
             LoadLanguages();
-            LoadSettings();
+            LoadSettings(refreshDevices: false);
+
+            /* Enumerate audio devices off the UI thread so opening Settings never blocks on OS subprocesses */
+            _ = LoadAudioDevicesAsync();
 
             /* Voices come from the engine worker, so they are filled in once the engine finishes loading */
             _ = RefreshVoicesAsync();
@@ -262,13 +270,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                     SelectedModel = localizedUnselected;
             }
 
-            string? primaryId = SelectedPrimaryDevice?.DeviceId;
-            string? monitorId = SelectedMonitorDevice?.DeviceId;
-            LoadAudioDevices();
-            SelectedPrimaryDevice = AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == primaryId)
-                                    ?? AvailableOutputDevices.FirstOrDefault();
-            SelectedMonitorDevice = AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == monitorId)
-                                    ?? AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == "-1");
+            _ = LoadAudioDevicesAsync(preserveSelection: true);
 
             EngineManagement.Load();
         }
@@ -278,17 +280,48 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /* Populates audio outputs from platform sink enumerator */
-    private void LoadAudioDevices()
+    /* Ensures at least the localized default device entry is present without blocking the UI thread */
+    private void EnsureDefaultOutputDevice()
     {
-        AvailableOutputDevices.Clear();
-
-        if (_audioPlayer != null)
+        if (AvailableOutputDevices.All(d => d.DeviceId != "-1"))
         {
-            var result = _audioPlayer.GetAvailableDevices();
-            if (result.IsSuccess)
+            AvailableOutputDevices.Insert(0, new AudioDeviceInfo
             {
-                foreach (var dev in result.Value)
+                DeviceId = "-1",
+                DeviceName = L.Strings.DefaultSystemDevice,
+            });
+        }
+    }
+
+    /* Enumerates audio output devices on a background thread and applies them safely on the UI thread */
+    public async Task LoadAudioDevicesAsync(bool preserveSelection = true)
+    {
+        string? primaryId = preserveSelection ? SelectedPrimaryDevice?.DeviceId : _settingsManager?.CurrentAppConfig.PrimaryAudioDeviceId;
+        string? monitorId = preserveSelection ? SelectedMonitorDevice?.DeviceId : _settingsManager?.CurrentAppConfig.MonitorAudioDeviceId;
+
+        var discovered = await Task.Run(() =>
+        {
+            if (_audioPlayer == null)
+                return new System.Collections.Generic.List<AudioDeviceInfo>();
+
+            var result = _audioPlayer.GetAvailableDevices();
+            return result.IsSuccess ? result.Value : new System.Collections.Generic.List<AudioDeviceInfo>();
+        });
+
+        if (_disposed)
+            return;
+
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed)
+                return;
+
+            bool prevLoading = _isLoading;
+            _isLoading = true;
+            try
+            {
+                AvailableOutputDevices.Clear();
+                foreach (var dev in discovered)
                 {
                     if (AvailableOutputDevices.All(d => d.DeviceId != dev.DeviceId))
                     {
@@ -298,17 +331,18 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                         AvailableOutputDevices.Add(localizedDev);
                     }
                 }
-            }
-        }
 
-        if (AvailableOutputDevices.All(d => d.DeviceId != "-1"))
-        {
-            AvailableOutputDevices.Insert(0, new AudioDeviceInfo
+                EnsureDefaultOutputDevice();
+                SelectedPrimaryDevice = AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == primaryId)
+                                        ?? AvailableOutputDevices.FirstOrDefault();
+                SelectedMonitorDevice = AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == monitorId)
+                                        ?? AvailableOutputDevices.FirstOrDefault(d => d.DeviceId == "-1");
+            }
+            finally
             {
-                DeviceId = "-1",
-                DeviceName = L.Strings.DefaultSystemDevice,
-            });
-        }
+                _isLoading = prevLoading;
+            }
+        });
     }
 
     /* Populates every model offered by the installed engines grouped by engine with separators */
@@ -408,9 +442,9 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     }
 
     /* Populates the voices reported by the active engine and selects the configured one */
-    private async Task RefreshVoicesAsync()
+    private async Task RefreshVoicesAsync(CancellationToken externalToken = default)
     {
-        if (_engineProvider == null)
+        if (_engineProvider == null || _disposed)
             return;
 
         bool showLoading = SelectedModel != null && !SelectedModel.IsUnselected;
@@ -431,7 +465,9 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
         try
         {
-            var engine = await _engineProvider.GetEngineAsync();
+            var engine = await _engineProvider.GetEngineAsync(externalToken);
+            if (externalToken.IsCancellationRequested || _disposed)
+                return;
 
             _isLoading = true;
             try
@@ -446,9 +482,14 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 _isLoading = false;
             }
         }
+        catch (OperationCanceledException)
+        {
+            /* Superseded by newer model switch */
+        }
         finally
         {
-            IsLoadingVoices = false;
+            if (!externalToken.IsCancellationRequested)
+                IsLoadingVoices = false;
         }
     }
 
@@ -465,8 +506,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         SelectedVoice = AvailableVoices.FirstOrDefault(v => v.Id == configuredVoice) ?? AvailableVoices.FirstOrDefault();
     }
 
-    /* Loads all configuration values and refreshes audio output devices for hot-plugged hardware */
-    public void LoadSettings()
+    /* Loads configuration values and optionally triggers an asynchronous audio device refresh */
+    public void LoadSettings(bool refreshDevices = true)
     {
         if (_settingsManager == null)
             return;
@@ -474,7 +515,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         _isLoading = true;
         try
         {
-            LoadAudioDevices();
+            EnsureDefaultOutputDevice();
             LoadLanguages();
 
             var appConfig = _settingsManager.CurrentAppConfig;
@@ -519,9 +560,16 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         {
             _isLoading = false;
         }
+
+        if (refreshDevices)
+            _ = LoadAudioDevicesAsync(preserveSelection: false);
     }
 
-    /* Handles model selection, redirecting uninstalled models to Engine Management */
+    /* Redirects to Engine Management when the user explicitly activates an uninstalled model */
+    public void ActivateUnavailableModel() =>
+        _ = RevertModelSelectionAsync(navigateToEngineManagement: true);
+
+    /* Handles selection of downloaded models without hijacking keyboard arrow-key navigation over uninstalled items */
     partial void OnSelectedModelChanged(ModelMetadata? value)
     {
         if (_isLoading || value == null || value.IsSeparator)
@@ -529,7 +577,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
         if (!value.IsUnselected && _downloadManager != null && !_downloadManager.IsModelDownloaded(value.Id))
         {
-            _ = RevertModelSelectionAsync(navigateToEngineManagement: true);
+            /* Surface a non-disruptive hint instead of trapping keyboard navigation by force-switching views */
+            ShowModelStatus(L.Strings.ModelNotInstalled);
             return;
         }
 
@@ -545,43 +594,28 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     }
 
     /* Shows a transient status message for 5 seconds, cancelling any earlier timer cleanly */
-    private void ShowModelStatus(string message)
-    {
-        _statusCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _statusCts = cts;
-        var token = cts.Token;
+    private void ShowModelStatus(string message) => _statusBanner.Show(message);
 
-        ModelStatusMessage = message;
-        _ = ClearModelStatusAfterDelayAsync(cts, token);
-    }
+    /* Clears any active model status banner immediately */
+    [RelayCommand]
+    public void ClearModelStatus() => _statusBanner.Clear();
 
-    /* Clears ModelStatusMessage after 5 seconds unless superseded by a newer status */
-    private async Task ClearModelStatusAfterDelayAsync(CancellationTokenSource cts, CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(5000, token);
-            if (!token.IsCancellationRequested)
-                ModelStatusMessage = null;
-        }
-        catch (OperationCanceledException)
-        {
-            /* Superseded by newer status message */
-        }
-        finally
-        {
-            if (ReferenceEquals(_statusCts, cts))
-                _statusCts = null;
-            cts.Dispose();
-        }
-    }
-
-    /* Loads the selected model in its engine worker and refreshes voices and speed for it */
+    /* Serializes model switching with cancellation so rapid selection changes never race or corrupt state */
     private async Task SwitchModelAsync(ModelMetadata model)
     {
-        if (_engineProvider == null)
+        if (_engineProvider == null || _disposed)
             return;
+
+        CancellationTokenSource switchCts;
+        long version = Interlocked.Increment(ref _modelSwitchVersion);
+        lock (_saveLock)
+        {
+            _modelSwitchCts?.Cancel();
+            switchCts = new CancellationTokenSource();
+            _modelSwitchCts = switchCts;
+        }
+
+        var token = switchCts.Token;
 
         if (!model.IsUnselected)
         {
@@ -600,10 +634,16 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
         try
         {
-            var switchResult = await _engineProvider.SwitchModelAsync(model.Id);
+            var switchResult = await _engineProvider.SwitchModelAsync(model.Id, token);
+            if (token.IsCancellationRequested || version != Volatile.Read(ref _modelSwitchVersion) || _disposed)
+                return;
+
             if (switchResult.IsSuccess)
             {
-                await RefreshVoicesAsync();
+                await RefreshVoicesAsync(token);
+                if (token.IsCancellationRequested || version != Volatile.Read(ref _modelSwitchVersion) || _disposed)
+                    return;
+
                 if (_settingsManager != null && !model.IsUnselected)
                 {
                     _isLoading = true;
@@ -624,12 +664,24 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 AppLogger.Error("SettingsViewModel", $"Model switch failed: {switchResult.ErrorMessage}", switchResult.Exception);
                 ShowModelStatus(switchResult.ErrorMessage ?? L.Strings.ModelSwitchFailed);
                 await RevertModelSelectionAsync();
-                await RefreshVoicesAsync();
+                await RefreshVoicesAsync(token);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            /* Superseded by newer model switch */
         }
         finally
         {
-            IsLoadingVoices = false;
+            lock (_saveLock)
+            {
+                if (ReferenceEquals(_modelSwitchCts, switchCts))
+                    _modelSwitchCts = null;
+            }
+            switchCts.Dispose();
+
+            if (version == Volatile.Read(ref _modelSwitchVersion))
+                IsLoadingVoices = false;
         }
     }
 
@@ -683,20 +735,25 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     partial void OnCreateMicOnStartupChanged(bool value) => AutoSave();
     partial void OnCustomModelsDirectoryChanged(string value) => AutoSave();
 
-    /* Applies changes immediately in memory and audio output, while debouncing disk persistence by 250ms */
+    /* Applies changes immediately to audio output while debouncing cloned config persistence by 250ms */
     private void AutoSave()
     {
         if (_isLoading || _settingsManager == null || _audioPlayer == null)
             return;
 
         ModelId? dirtyEngineModel = null;
+        EngineConfig? dirtyEngineConfig = null;
         CancellationTokenSource cts;
         CancellationToken token;
 
         lock (_saveLock)
         {
-            var appConfig = _settingsManager.CurrentAppConfig;
-            appConfig.ActiveModel = SelectedModel?.Id ?? ModelId.Unselected;
+            var appConfig = _settingsManager.CurrentAppConfig.Clone();
+            bool selectedDownloaded = SelectedModel != null
+                && !SelectedModel.IsUnselected
+                && (_downloadManager == null || _downloadManager.IsModelDownloaded(SelectedModel.Id));
+
+            appConfig.ActiveModel = selectedDownloaded ? SelectedModel!.Id : (SelectedModel?.IsUnselected == true ? ModelId.Unselected : appConfig.ActiveModel);
             appConfig.EnablePrimaryPlayback = EnablePrimaryPlayback;
             appConfig.PrimaryAudioDeviceId = SelectedPrimaryDevice?.DeviceId ?? "-1";
             appConfig.PrimaryVolume = PrimaryVolume;
@@ -717,12 +774,13 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 ? null
                 : CustomModelsDirectory.Trim();
 
-            if (SelectedModel != null && !SelectedModel.IsUnselected)
+            if (selectedDownloaded)
             {
-                var engineConfig = _settingsManager.GetEngineConfig(SelectedModel.Id);
+                var engineConfig = _settingsManager.GetEngineConfig(SelectedModel!.Id);
                 engineConfig.VoiceId = SelectedVoice?.Id ?? engineConfig.VoiceId;
                 engineConfig.Speed = SpeechSpeed;
                 dirtyEngineModel = SelectedModel.Id;
+                dirtyEngineConfig = engineConfig;
             }
 
             /* Respect EnablePrimaryPlayback / EnableMonitorPlayback toggles when syncing live outputs */
@@ -731,9 +789,13 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             _audioPlayer.SetOutputDevices(effectivePrimary, effectiveMonitor);
             _audioPlayer.SetVolume(appConfig.PrimaryVolume, appConfig.MonitorVolume);
 
+            _pendingAppConfig = appConfig;
             _hasPendingSave = true;
             if (dirtyEngineModel.HasValue)
+            {
                 _pendingEngineModel = dirtyEngineModel;
+                _pendingEngineConfig = dirtyEngineConfig;
+            }
 
             /* Cancel-only on superseded debounce; each task owns and disposes its own CTS in finally */
             _saveDebounceCts?.Cancel();
@@ -766,52 +828,49 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         });
     }
 
-    /* Immediately persists any debounced application and engine configuration changes to disk */
+    /* Immediately persists any debounced cloned application and engine configuration snapshots to disk */
     public void FlushPendingSave()
     {
         if (_settingsManager == null)
             return;
 
+        AppConfig? appToSave;
         ModelId? modelToSave;
+        EngineConfig? engineToSave;
         lock (_saveLock)
         {
             if (!_hasPendingSave)
                 return;
 
             _hasPendingSave = false;
+            appToSave = _pendingAppConfig;
+            _pendingAppConfig = null;
             modelToSave = _pendingEngineModel;
             _pendingEngineModel = null;
+            engineToSave = _pendingEngineConfig;
+            _pendingEngineConfig = null;
             _saveDebounceCts?.Cancel();
             _saveDebounceCts = null;
         }
 
-        _settingsManager.SaveAppConfig(_settingsManager.CurrentAppConfig);
-        if (modelToSave.HasValue && !modelToSave.Value.IsUnselected)
-        {
-            _settingsManager.SaveEngineConfig(modelToSave.Value, _settingsManager.GetEngineConfig(modelToSave.Value));
-        }
+        if (appToSave != null)
+            _settingsManager.SaveAppConfig(appToSave);
+
+        if (modelToSave.HasValue && !modelToSave.Value.IsUnselected && engineToSave != null)
+            _settingsManager.SaveEngineConfig(modelToSave.Value, engineToSave);
     }
 
-    /* View Switchers */
+    /* View Switchers (skip redundant full config/device reload when toggling Quick <-> Advanced) */
     [RelayCommand]
-    private void SwitchToAdvanced()
-    {
-        LoadSettings();
-        IsAdvancedView = true;
-    }
+    private void SwitchToAdvanced() => IsAdvancedView = true;
 
     [RelayCommand]
-    private void SwitchToQuick()
-    {
-        LoadSettings();
-        IsAdvancedView = false;
-    }
+    private void SwitchToQuick() => IsAdvancedView = false;
 
     /* Navigates directly to the Engine Management tab in Advanced View */
     [RelayCommand]
     private void NavigateToEngineManagement()
     {
-        LoadSettings();
         SelectedTab = AdvancedTab.EngineManagement;
         IsAdvancedView = true;
     }
@@ -863,9 +922,10 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         {
             _saveDebounceCts?.Cancel();
             _saveDebounceCts = null;
+            _modelSwitchCts?.Cancel();
+            _modelSwitchCts = null;
         }
-        _statusCts?.Cancel();
-        _statusCts = null;
+        _statusBanner.Dispose();
         EngineManagement.CancelAllDownloads();
         GC.SuppressFinalize(this);
     }

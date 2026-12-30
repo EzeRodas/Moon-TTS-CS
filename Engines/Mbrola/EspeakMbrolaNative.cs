@@ -1,10 +1,12 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace MoonTTS.Engine.Mbrola;
 
 /* File Structure:
         - EnsureResolverRegistered() : void
+        - SetMbrolaDirectory(string directory) : void
         - SetNativeEnvironmentVariable(string name, string value) : void
         - ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath) : IntPtr
         - setenv(string name, string value, int overwrite) : int
@@ -29,6 +31,7 @@ internal static unsafe partial class EspeakMbrolaNative
     public const int EeOk = 0;
 
     private static int _resolverRegistered;
+    private static IntPtr s_libraryHandle;
 
     /* Registers the runtime native library resolver once per process */
     public static void EnsureResolverRegistered()
@@ -37,6 +40,34 @@ internal static unsafe partial class EspeakMbrolaNative
         {
             NativeLibrary.SetDllImportResolver(typeof(EspeakMbrolaNative).Assembly, ResolveLibrary);
         }
+    }
+
+    /* Sets the MBROLA voice directory via the exported C setter when available, falling back to env vars for older binaries */
+    public static void SetMbrolaDirectory(string directory)
+    {
+        EnsureResolverRegistered();
+
+        IntPtr handle = Volatile.Read(ref s_libraryHandle);
+        if (handle == IntPtr.Zero)
+        {
+            handle = ResolveLibrary(LibraryName, typeof(EspeakMbrolaNative).Assembly, null);
+            if (handle == IntPtr.Zero)
+                NativeLibrary.TryLoad(LibraryName, typeof(EspeakMbrolaNative).Assembly, null, out handle);
+            if (handle != IntPtr.Zero)
+                Volatile.Write(ref s_libraryHandle, handle);
+        }
+
+        if (handle != IntPtr.Zero && NativeLibrary.TryGetExport(handle, "moon_set_mbrola_dir", out IntPtr export))
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(directory + "\0");
+            fixed (byte* ptr = utf8)
+            {
+                ((delegate* unmanaged[Cdecl]<byte*, void>)export)(ptr);
+            }
+            return;
+        }
+
+        SetNativeEnvironmentVariable("MOON_MBROLA_DIR", directory);
     }
 
     /* Updates both the managed and native C runtime environment variable tables */
@@ -72,11 +103,17 @@ internal static unsafe partial class EspeakMbrolaNative
 
         string bundledPath = Path.Combine(baseDir, "runtimes", rid, "native", fileName);
         if (File.Exists(bundledPath) && NativeLibrary.TryLoad(bundledPath, out IntPtr handle))
+        {
+            Volatile.Write(ref s_libraryHandle, handle);
             return handle;
+        }
 
         string flatPath = Path.Combine(baseDir, fileName);
         if (File.Exists(flatPath) && NativeLibrary.TryLoad(flatPath, out handle))
+        {
+            Volatile.Write(ref s_libraryHandle, handle);
             return handle;
+        }
 
         return IntPtr.Zero;
     }

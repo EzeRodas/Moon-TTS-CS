@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Engine.Protocol;
@@ -43,7 +44,6 @@ public class EngineVoiceStore
     public Result SaveVoices(EngineDescriptor engine, string modelName, IReadOnlyList<VoiceInfo> voices)
     {
         string path = Path.Combine(engine.RootDirectory, VoiceCatalogFile.FileName);
-        string tempPath = path + ".tmp";
 
         try
         {
@@ -55,25 +55,14 @@ public class EngineVoiceStore
                     .Select(v => new VoiceEntry { Id = v.Id, Name = v.Name, Language = v.Language })
                     .ToList();
 
-                using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(stream, catalog, EngineProtocolJsonContext.Default.VoiceCatalogFile);
-                }
-                File.Move(tempPath, path, overwrite: true);
+                AtomicFileWriter.WriteAtomic(
+                    path,
+                    stream => JsonSerializer.Serialize(stream, catalog, EngineProtocolJsonContext.Default.VoiceCatalogFile));
             }
             return Result.Success();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            try
-            {
-                if (File.Exists(tempPath))
-                    File.Delete(tempPath);
-            }
-            catch
-            {
-                /* Ignore cleanup errors */
-            }
             return Result.Failure($"Failed to write '{path}': {ex.Message}", ex);
         }
     }

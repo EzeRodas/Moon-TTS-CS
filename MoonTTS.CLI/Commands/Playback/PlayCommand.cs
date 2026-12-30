@@ -9,15 +9,16 @@ using MoonTTS.Domain.Interfaces;
 using MoonTTS.Infrastructure.Daemon;
 using MoonTTS.Infrastructure.Daemon.DTOs;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
 /* File Structure:
         - Build(IServiceProvider services) : Command
+        - ResolveInputTextAsync(string? argumentText, CancellationToken cancellationToken) : Task<string>
         - ExecuteAsync(...) : Task<int>
         - ListenForControlCommandsAsync(...) : Task
 */
 
-/* Synthesizes text given into speech with default or custom parameters */
+/* Synthesizes text from arguments or redirected stdin with default or custom parameters */
 public static class PlayCommand
 {
     /* Constructs the 'play' CLI command and binds playback options */
@@ -26,7 +27,11 @@ public static class PlayCommand
         var command = new Command("play", "Synthesizes and plays the provided text.");
 
         /* Options */
-        var textArg = new Argument<string>("text") { Description = "Text to be synthesized." };
+        var textArg = new Argument<string?>("text")
+        {
+            Description = "Text to be synthesized (omit or pass '-' to read from stdin).",
+            Arity = ArgumentArity.ZeroOrOne
+        };
         var volOption = new Option<int?>("-v", "--volume") { Description = "Sets the volume level from 0 to 100." };
         var primaryVolOption = new Option<int?>("-p", "--primary-volume")
             { Description = "Sets the volume level for the main output" };
@@ -46,7 +51,14 @@ public static class PlayCommand
         
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            string text = parseResult.GetValue(textArg) ?? string.Empty;
+            string? rawArg = parseResult.GetValue(textArg);
+            string text = await ResolveInputTextAsync(rawArg, cancellationToken);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                Terminal.Error("Error: No text provided. Pass text as an argument or pipe it via stdin.");
+                return 1;
+            }
+
             int? volume = parseResult.GetValue(volOption);
             int? primaryVol = parseResult.GetValue(primaryVolOption) ?? volume;
             int? monitorVol = parseResult.GetValue(monitorVolOption) ?? volume;
@@ -72,6 +84,20 @@ public static class PlayCommand
         });
 
         return command;
+    }
+
+    /* Reads text from the positional argument, or from stdin when '-' is passed or input is redirected */
+    private static async Task<string> ResolveInputTextAsync(string? argumentText, CancellationToken cancellationToken)
+    {
+        bool explicitStdin = string.Equals(argumentText, "-", StringComparison.Ordinal);
+        if (!string.IsNullOrEmpty(argumentText) && !explicitStdin)
+            return argumentText;
+
+        if (!explicitStdin && !Console.IsInputRedirected)
+            return string.Empty;
+
+        string piped = await Console.In.ReadToEndAsync(cancellationToken);
+        return piped.Trim();
     }
 
     /* Executes synthesis via the background daemon when active, or in-process otherwise, exposing pause/stop IPC control */
@@ -102,6 +128,9 @@ public static class PlayCommand
 
         try
         {
+            var config = settingsManager.CurrentAppConfig;
+            bool hasEnabledOutput = config.EnablePrimaryPlayback || config.EnableMonitorPlayback;
+
             /* Checks if daemon active */
             if (await daemonClient.IsRunningAsync(150))
             {
@@ -110,43 +139,55 @@ public static class PlayCommand
                 {
                     /* If active routes synthesis through it */
                     var (format, chunks) = daemonResult.Value;
-                    var config = settingsManager.CurrentAppConfig;
+                    bool needExport = !string.IsNullOrWhiteSpace(output);
+                    using var pcmAccumulator = needExport ? new MemoryStream() : null;
+                    long totalPcmBytes = 0;
 
-                    string? primaryId = config.EnablePrimaryPlayback ? config.PrimaryAudioDeviceId : null;
-                    string? monitorId = config.EnableMonitorPlayback ? config.MonitorAudioDeviceId : null;
-
-                    audioPlayer.SetOutputDevices(primaryId, monitorId);
-                    audioPlayer.SetVolume(
-                        primaryVol ?? config.PrimaryVolume,
-                        monitorVol ?? config.MonitorVolume);
-
-                    using var pcmAccumulator = new MemoryStream();
-
-                    /* Helper method */
-                    async IAsyncEnumerable<ReadOnlyMemory<byte>> CaptureAndStream()
+                    if (hasEnabledOutput)
                     {
+                        string? primaryId = config.EnablePrimaryPlayback ? config.PrimaryAudioDeviceId : null;
+                        string? monitorId = config.EnableMonitorPlayback ? config.MonitorAudioDeviceId : null;
+
+                        audioPlayer.SetOutputDevices(primaryId, monitorId);
+                        audioPlayer.SetVolume(
+                            primaryVol ?? config.PrimaryVolume,
+                            monitorVol ?? config.MonitorVolume);
+
+                        async IAsyncEnumerable<ReadOnlyMemory<byte>> CaptureAndStream()
+                        {
+                            await foreach (var chunk in chunks.WithCancellation(playbackCts.Token))
+                            {
+                                totalPcmBytes += chunk.Length;
+                                pcmAccumulator?.Write(chunk.Span);
+                                yield return chunk;
+                            }
+                        }
+
+                        var playResult = await audioPlayer.StreamPcmAsync(CaptureAndStream(), format, playbackCts.Token);
+                        if (playResult.IsFailure)
+                        {
+                            Terminal.Error($"Error: {playResult.ErrorMessage ?? "Daemon playback failed."}");
+                            return 1;
+                        }
+                    }
+                    else
+                    {
+                        /* Still drain synthesized PCM when both audio outputs are disabled so -o export succeeds */
                         await foreach (var chunk in chunks.WithCancellation(playbackCts.Token))
                         {
-                            pcmAccumulator.Write(chunk.Span);
-                            yield return chunk;
+                            totalPcmBytes += chunk.Length;
+                            pcmAccumulator?.Write(chunk.Span);
                         }
                     }
 
-                    var playResult = await audioPlayer.StreamPcmAsync(CaptureAndStream(), format, playbackCts.Token);
-                    if (playResult.IsFailure)
-                    {
-                        Terminal.Error($"Error: {playResult.ErrorMessage ?? "Daemon playback failed."}");
-                        return 1;
-                    }
-
-                    /* Writes to file if specified */
-                    if (!string.IsNullOrWhiteSpace(output) && pcmAccumulator.Length > 0)
+                    /* Writes to file atomically if specified */
+                    if (needExport && pcmAccumulator != null && pcmAccumulator.Length > 0)
                     {
                         byte[] wav = WavWriter.CreateWav(pcmAccumulator.ToArray(), format);
-                        await File.WriteAllBytesAsync(output, wav, playbackCts.Token);
+                        await AtomicFileWriter.WriteAtomicAsync(output!, wav, playbackCts.Token);
                     }
 
-                    var duration = format.GetDuration((int)pcmAccumulator.Length);
+                    var duration = format.GetDuration((int)totalPcmBytes);
                     Terminal.Success($"Speech synthesized via daemon successfully ({duration.TotalSeconds:F1}s)");
                     return 0;
                 }
@@ -156,6 +197,7 @@ public static class PlayCommand
             usingPipeline = true;
             var options = new SpeechOptions
             {
+                EnablePlayback = hasEnabledOutput,
                 Speed = speed,
                 PrimaryVolume = primaryVol,
                 MonitorVolume = monitorVol,
@@ -193,6 +235,7 @@ public static class PlayCommand
         CancellationToken listenerStopToken)
     {
         bool isPaused = false;
+        int backoffMs = 50;
 
         while (!listenerStopToken.IsCancellationRequested)
         {
@@ -206,6 +249,7 @@ public static class PlayCommand
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                 await server.WaitForConnectionAsync(listenerStopToken);
+                backoffMs = 50;
                 using var reader = new StreamReader(server);
                 string? command = await reader.ReadLineAsync(listenerStopToken);
 
@@ -237,9 +281,18 @@ public static class PlayCommand
             {
                 break;
             }
-            catch
+            catch (Exception ex)
             {
-                /* Ignore transient IPC errors while keeping playback alive */
+                AppLogger.Warning("PlayCommand", $"Playback control pipe error (retrying in {backoffMs}ms): {ex.Message}");
+                try
+                {
+                    await Task.Delay(backoffMs, listenerStopToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                backoffMs = Math.Min(backoffMs * 2, 1000);
             }
         }
     }

@@ -5,7 +5,7 @@ using MoonTTS.Core.Services;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
 /* Deletes downloaded model files from disk with confirmation */
 

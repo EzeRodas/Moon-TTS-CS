@@ -192,7 +192,7 @@ public static unsafe partial class EspeakPhonemizer
         bool isV2 = string.Equals(phonemizerVersion, "v2", StringComparison.OrdinalIgnoreCase);
         bool isEnglish = lang is "en" or "en-us" or "en-gb";
 
-        string prepared = text;
+        string prepared = text.Normalize(NormalizationForm.FormC);
         if (isV2 && lang == "hi")
         {
             prepared = prepared.Replace("।", ".").Replace("॥", ".");
@@ -226,7 +226,7 @@ public static unsafe partial class EspeakPhonemizer
             {
                 processed = processed.Replace("r.h", "ɽʰ");
                 processed = HindiFlapInsideWordRegex().Replace(processed, "ɽ");
-                if (HindiFlapWordRegex().IsMatch(text))
+                if (HindiFlapWordRegex().IsMatch(prepared))
                     processed = processed.Replace("r.", "ɽ");
             }
         }

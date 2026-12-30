@@ -25,7 +25,9 @@ namespace MoonTTS.Tests.Infrastructure;
             - SaveMethods_FireOnlyMatchingChangeEvent()
             - SaveAndGetEngineConfig_WritesToExpectedModelAndUnselectedPaths()
             - LoadAll_WithCorruptSettingsJsonAndExistingBackup_OverwritesBackupFile()
-            - SaveAppConfig_WhenTargetPathIsDirectory_RethrowsAndDeletesTempFile()
+            - SaveAppConfig_WhenTargetPathIsDirectory_ReturnsFailureAndDeletesTempFile()
+            - LoadAll_WhenFileLockedWithIoException_DoesNotCreateCorruptBackup()
+            - SaveAppConfig_AndGetEngineConfig_CloneReturnedInstances()
             - SaveAndLoadHotkeys_WhenProfilesEmptyOrActiveProfileMissing_UseDefaultAndFirstProfileFallbacks()
 */
 
@@ -635,23 +637,73 @@ public sealed class JsonConfigurationRepositoryTests : IDisposable
         Assert.Contains(candidateBackups, path => File.ReadAllText(path) == newCorruptPayload);
     }
 
-    /* Verifies atomic save failure propagates the exception and deletes the temporary file */
+    /* Verifies atomic save failure returns a failed Result, preserves in-memory state, and deletes the temp file */
     [Fact]
-    public void SaveAppConfig_WhenTargetPathIsDirectory_RethrowsAndDeletesTempFile()
+    public void SaveAppConfig_WhenTargetPathIsDirectory_ReturnsFailureAndDeletesTempFile()
     {
         // Arrange
         string configDir = GetConfigDir();
         Directory.CreateDirectory(Path.Combine(configDir, "settings.json"));
         var sut = new JsonConfigurationRepository(_pathProvider);
+        string originalLanguage = sut.AppConfig.Language;
 
         // Act
-        Exception? thrown = Record.Exception(() => sut.SaveAppConfig(new AppConfig { Language = "de" }));
+        var result = sut.SaveAppConfig(new AppConfig { Language = "de" });
 
         // Assert
-        Assert.NotNull(thrown);
-        Assert.True(thrown is IOException or UnauthorizedAccessException, $"Unexpected exception type: {thrown.GetType().FullName}");
+        Assert.True(result.IsFailure);
+        Assert.NotNull(result.Exception);
+        Assert.True(result.Exception is IOException or UnauthorizedAccessException,
+            $"Unexpected exception type: {result.Exception.GetType().FullName}");
+        Assert.Equal(originalLanguage, sut.AppConfig.Language);
         string[] tmpFiles = Directory.GetFiles(_pathProvider.RootDirectory, "*.tmp", SearchOption.AllDirectories);
         Assert.Empty(tmpFiles);
+    }
+
+    /* Verifies transient IO failures (e.g. locked file) never quarantine valid JSON as corrupt */
+    [Fact]
+    public void LoadAll_WhenFileLockedWithIoException_DoesNotCreateCorruptBackup()
+    {
+        // Arrange
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        sut.SaveAppConfig(new AppConfig { Language = "es" });
+        string settingsPath = Path.Combine(GetConfigDir(), "settings.json");
+
+        // Act: hold an exclusive lock on settings.json while attempting to reload
+        using (new FileStream(settingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            sut.LoadAll();
+        }
+
+        // Assert: no corrupt backup was created for an IOException
+        string[] backups = Directory.GetFiles(GetConfigDir(), "settings.json.corrupt.*.bak");
+        Assert.Empty(backups);
+    }
+
+    /* Verifies AppConfig on save and EngineConfig on get/save are cloned to prevent external mutation of cached state */
+    [Fact]
+    public void SaveAppConfig_AndGetEngineConfig_CloneReturnedInstances()
+    {
+        // Arrange
+        var sut = new JsonConfigurationRepository(_pathProvider);
+        var model = new ModelId("kokoro", "v1");
+        var appConfig = new AppConfig { Language = "en" };
+        var engineConfig = new EngineConfig { VoiceId = "af_heart", Speed = 1.0f };
+
+        // Act
+        Assert.True(sut.SaveAppConfig(appConfig).IsSuccess);
+        appConfig.Language = "mutated";
+
+        Assert.True(sut.SaveEngineConfig(model, engineConfig).IsSuccess);
+        engineConfig.VoiceId = "mutated";
+        var fetched = sut.GetEngineConfig(model);
+        fetched.Speed = 9.9f;
+
+        // Assert
+        Assert.Equal("en", sut.AppConfig.Language);
+        var refetched = sut.GetEngineConfig(model);
+        Assert.Equal("af_heart", refetched.VoiceId);
+        Assert.Equal(1.0f, refetched.Speed);
     }
 
     /* Verifies empty profile lists fall back to Default and unmatched active profile names fall back to the first profile */

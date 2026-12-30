@@ -23,6 +23,7 @@ namespace MoonTTS.Tests.Engines;
             - GetStyleVector_WithUnknownVoiceKey_FallsBackToFirstAvailableVoice()
             - GetStyleVector_WithEmptyDictionary_Returns256Zeros()
             - GetStyleVector_WithMatrixShorterThanEmbeddingDim_Returns256Zeros()
+            - GetStyleVectorMemory_WithValidFallbackAndEmptyMatrices_ReturnsZeroCopySlice()
             - Load_WithNpyV2Entry_ParsesFloatMatrixAccurately()
             - Load_WithCorruptHeaderLengthExceedingBuffer_DoesNotThrowOverflowException()
             - Load_WithInvalidNpyMagicBytes_SkipsOrRejectsNonNumpyEntry()
@@ -258,6 +259,33 @@ public sealed class NpzVoiceLoaderTests : IDisposable
         // Assert
         Assert.Equal(EmbeddingDim, actual.Length);
         Assert.All(actual, value => Assert.Equal(0f, value));
+    }
+
+    /* Verifies GetStyleVectorMemory returns exact zero-copy slices, clamps bounds, falls back, and zeroes missing matrices */
+    [Fact]
+    public void GetStyleVectorMemory_WithValidFallbackAndEmptyMatrices_ReturnsZeroCopySlice()
+    {
+        // Arrange
+        float[] matrix = BuildVoiceMatrix(3);
+        var voices = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase) { ["eleanor"] = matrix };
+
+        // Act
+        ReadOnlyMemory<float> mid = NpzVoiceLoader.GetStyleVectorMemory(voices, "eleanor", 2);
+        ReadOnlyMemory<float> clampedLow = NpzVoiceLoader.GetStyleVectorMemory(voices, "eleanor", int.MinValue);
+        ReadOnlyMemory<float> clampedHigh = NpzVoiceLoader.GetStyleVectorMemory(voices, "eleanor", 999);
+        ReadOnlyMemory<float> fallback = NpzVoiceLoader.GetStyleVectorMemory(voices, "missing", 1);
+        ReadOnlyMemory<float> empty = NpzVoiceLoader.GetStyleVectorMemory(new(), "missing", 1);
+        ReadOnlyMemory<float> tooShort = NpzVoiceLoader.GetStyleVectorMemory(new() { ["short"] = new float[16] }, "short", 1);
+
+        // Assert
+        Assert.Equal(SliceExpectedRow(matrix, 1), mid.ToArray());
+        Assert.Equal(SliceExpectedRow(matrix, 0), clampedLow.ToArray());
+        Assert.Equal(SliceExpectedRow(matrix, 2), clampedHigh.ToArray());
+        Assert.Equal(SliceExpectedRow(matrix, 0), fallback.ToArray());
+        Assert.Equal(EmbeddingDim, empty.Length);
+        Assert.All(empty.ToArray(), v => Assert.Equal(0f, v));
+        Assert.Equal(EmbeddingDim, tooShort.Length);
+        Assert.All(tooShort.ToArray(), v => Assert.Equal(0f, v));
     }
 
     /* Verifies NPY v2.0 entries parse their 4-byte header length and float payload accurately */

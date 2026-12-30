@@ -53,7 +53,7 @@ Offset:  0       1       2            3          4..7
        +-------+-------+------------+----------+-------------------------+--------------------+
 ```
 
-`WriteFrameAsync` always sets `Flags = 0`, rents the 8-byte header from `ArrayPool<byte>.Shared`, writes header + payload, and flushes the stream immediately.
+`WriteFrameAsync` always sets `Flags = 0`. For frames up to `CoalesceWriteThreshold` (`65536` bytes), it rents a single buffer from `ArrayPool<byte>.Shared` to coalesce header + payload into one stream write; larger payloads write the 8-byte header followed by the payload directly, then flush immediately. `EngineWorkerBase.SendAudioChunkAsync` slices outgoing PCM payloads into frame-aligned chunks capped at `MaxAudioChunkBytes` (`64 * 1024` bytes).
 
 ### Opcode Exchange Table
 

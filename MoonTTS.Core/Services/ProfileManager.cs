@@ -22,6 +22,7 @@ public class ProfileManager
 
     private readonly IConfigurationRepository _repo;
     private readonly IPathProvider _pathProvider;
+    private readonly Lock _mutationLock = new();
 
     public event Action<HotkeyProfile>? ActiveProfileChanged;
     public event Action? ProfilesListChanged;
@@ -46,32 +47,35 @@ public class ProfileManager
     /* Retrieves the currently active hotkey profile, creating a default one if necessary */
     public HotkeyProfile GetActiveProfile()
     {
-        if (Store.Profiles.Count == 0)
+        lock (_mutationLock)
         {
-            var defaultProfile = new HotkeyProfile
+            if (Store.Profiles.Count == 0)
             {
-                Name = DefaultProfileName,
-                FolderName = DefaultProfileName
-            };
-            var newStore = new ProfileDataStore
+                var defaultProfile = new HotkeyProfile
+                {
+                    Name = DefaultProfileName,
+                    FolderName = DefaultProfileName
+                };
+                var newStore = new ProfileDataStore
+                {
+                    ActiveProfileName = defaultProfile.Name,
+                    Profiles = new List<HotkeyProfile> { defaultProfile }
+                };
+                _repo.SaveProfileData(newStore);
+                return defaultProfile;
+            }
+
+            var profile = Store.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, Store.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
+
+            if (profile == null)
             {
-                ActiveProfileName = defaultProfile.Name,
-                Profiles = new List<HotkeyProfile> { defaultProfile }
-            };
-            _repo.SaveProfileData(newStore);
-            return defaultProfile;
+                profile = Store.Profiles[0];
+                _repo.SetActiveProfile(profile.Name);
+            }
+
+            return profile;
         }
-
-        var profile = Store.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, Store.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
-
-        if (profile == null)
-        {
-            profile = Store.Profiles[0];
-            _repo.SetActiveProfile(profile.Name);
-        }
-
-        return profile;
     }
 
     /* Creates a new hotkey profile with a unique folder name */
@@ -85,48 +89,49 @@ public class ProfileManager
             return Result.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
 
         string profilesDir = profilesDirResult.Value;
-
-        /* Trims spaces and checks if that profile already exists */
         string trimmedName = name.Trim();
-        if (Store.Profiles.Any(p => string.Equals(p.Name, trimmedName, StringComparison.OrdinalIgnoreCase)))
-            return Result.Failure($"A profile named '{trimmedName}' already exists.");
 
-        string baseFolder = PathSanitizer.SanitizeFolderName(trimmedName);
-        string uniqueFolder = baseFolder;
-        int counter = 1;
+        lock (_mutationLock)
+        {
+            if (Store.Profiles.Any(p => string.Equals(p.Name, trimmedName, StringComparison.OrdinalIgnoreCase)))
+                return Result.Failure($"A profile named '{trimmedName}' already exists.");
 
-        /* Prevents collisions when creating default folder names if the user sets an invalid name */
-        while (Store.Profiles.Any(p => 
-                   string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
-               Directory.Exists(Path.Combine(profilesDir, uniqueFolder)))
-        {
-            uniqueFolder = $"{baseFolder}({counter++})";
-        }
+            string baseFolder = PathSanitizer.SanitizeFolderName(trimmedName);
+            string uniqueFolder = baseFolder;
+            int counter = 1;
 
-        var newProfile = new HotkeyProfile
-        {
-            Name = trimmedName,
-            FolderName = uniqueFolder
-        };
-        
-        var newStore = new ProfileDataStore
-        {
-            ActiveProfileName = Store.ActiveProfileName,
-            Profiles = Store.Profiles.ToList()
-        };
-        newStore.Profiles.Add(newProfile);
-        
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(profilesDir, uniqueFolder));
+            /* Prevents collisions when creating default folder names if the user sets an invalid name */
+            while (Store.Profiles.Any(p =>
+                       string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
+                   Directory.Exists(Path.Combine(profilesDir, uniqueFolder)))
+            {
+                uniqueFolder = $"{baseFolder}({counter++})";
+            }
+
+            var newProfile = new HotkeyProfile
+            {
+                Name = trimmedName,
+                FolderName = uniqueFolder
+            };
+
+            var newStore = new ProfileDataStore
+            {
+                ActiveProfileName = Store.ActiveProfileName,
+                Profiles = Store.Profiles.ToList()
+            };
+            newStore.Profiles.Add(newProfile);
+
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(profilesDir, uniqueFolder));
+            }
+            catch (Exception ex)
+            {
+                return Result.Failure($"Failed to create profile folder: {ex.Message}", ex);
+            }
+
+            return _repo.SaveProfileData(newStore);
         }
-        catch (Exception ex)
-        {
-            return Result.Failure($"Failed to create profile folder: {ex.Message}", ex);
-        }
-        
-        _repo.SaveProfileData(newStore);
-        return Result.Success();
     }
 
     /* Sets the active hotkey profile by name */
@@ -135,17 +140,27 @@ public class ProfileManager
         if (string.IsNullOrWhiteSpace(name))
             return Result.Failure("Profile name cannot be empty.");
 
-        /* Searches for the profile whose name matches */
-        var target = Store.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        HotkeyProfile target;
+        Result saveResult;
+        lock (_mutationLock)
+        {
+            /* Searches for the profile whose name matches */
+            var found = Store.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        if (target == null)
-            return Result.Failure($"Profile '{name}' was not found.");
+            if (found == null)
+                return Result.Failure($"Profile '{name}' was not found.");
 
-        if (string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase))
-            return Result.Success();
+            if (string.Equals(Store.ActiveProfileName, found.Name, StringComparison.OrdinalIgnoreCase))
+                return Result.Success();
 
-        _repo.SetActiveProfile(target.Name);
+            target = found;
+            saveResult = _repo.SetActiveProfile(target.Name);
+        }
+
+        if (saveResult.IsFailure)
+            return saveResult;
+
         ActiveProfileChanged?.Invoke(target);
         return Result.Success();
     }
@@ -163,93 +178,102 @@ public class ProfileManager
             return Result.Failure(profilesDirResult.ErrorMessage ?? "Failed to resolve profiles directory.", profilesDirResult.Exception);
 
         string profilesDir = profilesDirResult.Value;
-
         string trimmedOld = oldName.Trim();
         string trimmedNew = newName.Trim();
 
-        var target = Store.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, trimmedOld, StringComparison.OrdinalIgnoreCase));
-
-        if (target == null)
-            return Result.Failure($"Profile '{trimmedOld}' was not found.");
-
-        if (string.Equals(target.Name, trimmedNew, StringComparison.Ordinal))
-            return Result.Success();
-
-        if (Store.Profiles.Any(p =>
-                !ReferenceEquals(p, target) &&
-                string.Equals(p.Name, trimmedNew, StringComparison.OrdinalIgnoreCase)))
+        HotkeyProfile? updatedActive = null;
+        Result saveResult;
+        lock (_mutationLock)
         {
-            return Result.Failure($"A profile named '{trimmedNew}' already exists.");
-        }
+            var target = Store.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, trimmedOld, StringComparison.OrdinalIgnoreCase));
 
-        string baseFolder = PathSanitizer.SanitizeFolderName(trimmedNew);
-        string uniqueFolder = baseFolder;
-        int counter = 1;
+            if (target == null)
+                return Result.Failure($"Profile '{trimmedOld}' was not found.");
 
-        while (Store.Profiles.Any(p =>
-                   !ReferenceEquals(p, target) &&
-                   string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
-               (!string.Equals(target.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase) &&
-                Directory.Exists(Path.Combine(profilesDir, uniqueFolder))))
-        {
-            uniqueFolder = $"{baseFolder}({counter++})";
-        }
+            if (string.Equals(target.Name, trimmedNew, StringComparison.Ordinal))
+                return Result.Success();
 
-        string oldFolderPath = Path.Combine(profilesDir, target.FolderName);
-        string newFolderPath = Path.Combine(profilesDir, uniqueFolder);
-
-        if (!string.Equals(oldFolderPath, newFolderPath, StringComparison.Ordinal))
-        {
-            try
+            if (Store.Profiles.Any(p =>
+                    !ReferenceEquals(p, target) &&
+                    string.Equals(p.Name, trimmedNew, StringComparison.OrdinalIgnoreCase)))
             {
-                if (Directory.Exists(oldFolderPath))
+                return Result.Failure($"A profile named '{trimmedNew}' already exists.");
+            }
+
+            string baseFolder = PathSanitizer.SanitizeFolderName(trimmedNew);
+            string uniqueFolder = baseFolder;
+            int counter = 1;
+
+            while (Store.Profiles.Any(p =>
+                       !ReferenceEquals(p, target) &&
+                       string.Equals(p.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase)) ||
+                   (!string.Equals(target.FolderName, uniqueFolder, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(Path.Combine(profilesDir, uniqueFolder))))
+            {
+                uniqueFolder = $"{baseFolder}({counter++})";
+            }
+
+            string oldFolderPath = Path.Combine(profilesDir, target.FolderName);
+            string newFolderPath = Path.Combine(profilesDir, uniqueFolder);
+
+            if (!string.Equals(oldFolderPath, newFolderPath, StringComparison.Ordinal))
+            {
+                try
                 {
-                    if (string.Equals(oldFolderPath, newFolderPath, StringComparison.OrdinalIgnoreCase))
+                    if (Directory.Exists(oldFolderPath))
                     {
-                        /* Case-only renames on Windows/macOS require a two-step move via a temp directory */
-                        string tempFolderPath = Path.Combine(profilesDir, $".rename_{Guid.NewGuid():N}");
-                        Directory.Move(oldFolderPath, tempFolderPath);
-                        Directory.Move(tempFolderPath, newFolderPath);
+                        if (string.Equals(oldFolderPath, newFolderPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            /* Case-only renames on Windows/macOS require a two-step move via a temp directory */
+                            string tempFolderPath = Path.Combine(profilesDir, $".rename_{Guid.NewGuid():N}");
+                            Directory.Move(oldFolderPath, tempFolderPath);
+                            Directory.Move(tempFolderPath, newFolderPath);
+                        }
+                        else
+                        {
+                            Directory.Move(oldFolderPath, newFolderPath);
+                        }
                     }
                     else
                     {
-                        Directory.Move(oldFolderPath, newFolderPath);
+                        Directory.CreateDirectory(newFolderPath);
                     }
                 }
-                else
+                catch (Exception ex)
                 {
-                    Directory.CreateDirectory(newFolderPath);
+                    return Result.Failure($"Failed to rename profile folder: {ex.Message}", ex);
                 }
             }
-            catch (Exception ex)
+
+            bool wasActive = string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase);
+
+            var newStore = new ProfileDataStore
             {
-                return Result.Failure($"Failed to rename profile folder: {ex.Message}", ex);
+                ActiveProfileName = wasActive ? trimmedNew : Store.ActiveProfileName,
+                Profiles = Store.Profiles.Select(p => ReferenceEquals(p, target)
+                    ? new HotkeyProfile
+                    {
+                        Name = trimmedNew,
+                        FolderName = uniqueFolder,
+                        Entries = p.Entries
+                    }
+                    : p).ToList()
+            };
+
+            saveResult = _repo.SaveProfileData(newStore);
+            if (saveResult.IsSuccess && wasActive)
+            {
+                updatedActive = newStore.Profiles.First(p =>
+                    string.Equals(p.Name, trimmedNew, StringComparison.OrdinalIgnoreCase));
             }
         }
 
-        bool wasActive = string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase);
+        if (saveResult.IsFailure)
+            return saveResult;
 
-        var newStore = new ProfileDataStore
-        {
-            ActiveProfileName = wasActive ? trimmedNew : Store.ActiveProfileName,
-            Profiles = Store.Profiles.Select(p => ReferenceEquals(p, target)
-                ? new HotkeyProfile
-                {
-                    Name = trimmedNew,
-                    FolderName = uniqueFolder,
-                    Entries = p.Entries
-                }
-                : p).ToList()
-        };
-
-        _repo.SaveProfileData(newStore);
-        if (wasActive)
-        {
-            var updated = newStore.Profiles.First(p =>
-                string.Equals(p.Name, trimmedNew, StringComparison.OrdinalIgnoreCase));
-            ActiveProfileChanged?.Invoke(updated);
-        }
+        if (updatedActive != null)
+            ActiveProfileChanged?.Invoke(updatedActive);
 
         return Result.Success();
     }
@@ -266,55 +290,76 @@ public class ProfileManager
 
         string profilesDir = profilesDirResult.Value;
 
-        var target = Store.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
-
-        if (target == null)
-            return Result.Failure($"Profile '{name}' was not found.");
-
-        var newStore = new ProfileDataStore
+        HotkeyProfile target;
+        HotkeyProfile? nextActive = null;
+        lock (_mutationLock)
         {
-            ActiveProfileName = Store.ActiveProfileName,
-            Profiles = Store.Profiles.ToList()
-        };
+            var found = Store.Profiles.FirstOrDefault(p =>
+                string.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        /* If there's only one profile left, creates a new "Default" profile and sets it as active */
-        if (Store.Profiles.Count <= 1)
-        {
-            newStore.Profiles.Remove(target);
-            DeleteProfileFolder(profilesDir, target.FolderName);
-            ProfileDeleted?.Invoke(target);
-            
-            newStore.Profiles.Add(new HotkeyProfile { Name = DefaultProfileName, FolderName = DefaultProfileName});
-            newStore.ActiveProfileName = DefaultProfileName;
-            
-            _repo.SaveProfileData(newStore);
-            _repo.SetActiveProfile(DefaultProfileName);
-            ActiveProfileChanged?.Invoke(newStore.Profiles[0]);
-            return Result.Success();
+            if (found == null)
+                return Result.Failure($"Profile '{name}' was not found.");
+
+            target = found;
+            var newStore = new ProfileDataStore
+            {
+                ActiveProfileName = Store.ActiveProfileName,
+                Profiles = Store.Profiles.ToList()
+            };
+
+            /* If there's only one profile left, creates a new "Default" profile and sets it as active */
+            if (Store.Profiles.Count <= 1)
+            {
+                var defaultProfile = new HotkeyProfile { Name = DefaultProfileName, FolderName = DefaultProfileName };
+                newStore.Profiles.Remove(target);
+                newStore.Profiles.Add(defaultProfile);
+                newStore.ActiveProfileName = DefaultProfileName;
+
+                var saveResult = _repo.SaveProfileData(newStore);
+                if (saveResult.IsFailure)
+                    return saveResult;
+
+                var setActiveResult = _repo.SetActiveProfile(DefaultProfileName);
+                if (setActiveResult.IsFailure)
+                    return setActiveResult;
+
+                nextActive = defaultProfile;
+            }
+            else
+            {
+                bool wasActive = string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase);
+                newStore.Profiles.RemoveAll(p => string.Equals(p.Name, target.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (wasActive)
+                {
+                    var fallback = newStore.Profiles.FirstOrDefault(p =>
+                        string.Equals(p.Name, DefaultProfileName, StringComparison.OrdinalIgnoreCase)) ?? newStore.Profiles[0];
+
+                    newStore.ActiveProfileName = fallback.Name;
+                    var saveResult = _repo.SaveProfileData(newStore);
+                    if (saveResult.IsFailure)
+                        return saveResult;
+
+                    var setActiveResult = _repo.SetActiveProfile(fallback.Name);
+                    if (setActiveResult.IsFailure)
+                        return setActiveResult;
+
+                    nextActive = fallback;
+                }
+                else
+                {
+                    var saveResult = _repo.SaveProfileData(newStore);
+                    if (saveResult.IsFailure)
+                        return saveResult;
+                }
+            }
         }
-        
-        bool wasActive = string.Equals(Store.ActiveProfileName, target.Name, StringComparison.OrdinalIgnoreCase);
-        newStore.Profiles.RemoveAll(p => string.Equals(p.Name, target.Name, StringComparison.OrdinalIgnoreCase));
 
         DeleteProfileFolder(profilesDir, target.FolderName);
-
-        if (wasActive)
-        {
-            var fallback = newStore.Profiles.FirstOrDefault(p =>
-                string.Equals(p.Name, DefaultProfileName, StringComparison.OrdinalIgnoreCase)) ?? newStore.Profiles[0];
-
-            newStore.ActiveProfileName = fallback.Name;
-            _repo.SaveProfileData(newStore);
-            _repo.SetActiveProfile(fallback.Name);
-            ActiveProfileChanged?.Invoke(fallback);
-        }
-        else
-        {
-            _repo.SaveProfileData(newStore);
-        }
-        
         ProfileDeleted?.Invoke(target);
+        if (nextActive != null)
+            ActiveProfileChanged?.Invoke(nextActive);
+
         return Result.Success();
     }
     

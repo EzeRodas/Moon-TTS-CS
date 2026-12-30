@@ -32,8 +32,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         
-        Width = 776;
-        Height = 56;
+        Width = 780;
+        Height = 60;
 
         SettingsBtn.AddHandler(
             PointerPressedEvent,
@@ -105,7 +105,7 @@ public partial class MainWindow : Window
             return;
 
         var workingArea = targetScreen.WorkingArea;
-        double scaling = RenderScaling > 0 ? RenderScaling : targetScreen.Scaling;
+        double scaling = targetScreen.Scaling > 0 ? targetScreen.Scaling : (RenderScaling > 0 ? RenderScaling : 1.0);
 
         int windowWidthPx = (int)Math.Round(Width * scaling);
         int windowHeightPx = (int)Math.Round(Height * scaling);
@@ -113,6 +113,9 @@ public partial class MainWindow : Window
 
         int x = workingArea.X + (workingArea.Width - windowWidthPx) / 2;
         int y = workingArea.Y + workingArea.Height - windowHeightPx - marginPx;
+
+        x = Math.Clamp(x, workingArea.X, Math.Max(workingArea.X, workingArea.Right - windowWidthPx));
+        y = Math.Clamp(y, workingArea.Y, Math.Max(workingArea.Y, workingArea.Bottom - windowHeightPx));
 
         Position = new PixelPoint(x, y);
     }

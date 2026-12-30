@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Infrastructure.Daemon;
 
-namespace MoonTTS.CLI.commands.Daemon;
+namespace MoonTTS.CLI.Commands.Daemon;
 
 /* Retrieves status and remaining idle time of the background daemon */
 
@@ -20,7 +20,7 @@ public static class DaemonStatusCommand
             if (status == null)
             {
                 Terminal.Warning("Daemon is currently: STOPPED");
-                return 0;
+                return 1;
             }
 
             int min = status.IdleSecondsRemaining / 60;

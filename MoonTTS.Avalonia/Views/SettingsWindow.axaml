@@ -18,45 +18,17 @@
         CanResize="False"
         ShowInTaskbar="False"
         Topmost="True"
-        RequestedThemeVariant="Light"
+        RequestedThemeVariant="Default"
         Width="320"
         Height="520">
-
 
     <Window.KeyBindings>
         <KeyBinding Gesture="Escape" Command="{Binding CloseCommand}"/>
     </Window.KeyBindings>
 
-    <!-- Global Palette & Resource Constants -->
-    <Window.Resources>
-        <Color x:Key="ColorPrimary">#6366F1</Color>
-        <Color x:Key="ColorPrimaryHover">#4F46E5</Color>
-        <Color x:Key="ColorDanger">#EF4444</Color>
-        <Color x:Key="ColorDangerBg">#FEE2E2</Color>
-        <Color x:Key="ColorSuccess">#10B981</Color>
-        <Color x:Key="ColorSurface">#F7F8F9</Color>
-        <Color x:Key="ColorBackground">#FFFFFF</Color>
-        <Color x:Key="ColorHover">#F3F4F6</Color>
-        <Color x:Key="ColorBorder">#E5E7EB</Color>
-        <Color x:Key="ColorTextPrimary">#111827</Color>
-        <Color x:Key="ColorTextSecondary">#4B5563</Color>
-        <Color x:Key="ColorTextMuted">#9CA3AF</Color>
-
-        <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource ColorPrimary}"/>
-        <SolidColorBrush x:Key="PrimaryHoverBrush" Color="{StaticResource ColorPrimaryHover}"/>
-        <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource ColorDanger}"/>
-        <SolidColorBrush x:Key="DangerBgBrush" Color="{StaticResource ColorDangerBg}"/>
-        <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource ColorSuccess}"/>
-        <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource ColorSurface}"/>
-        <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource ColorBackground}"/>
-        <SolidColorBrush x:Key="HoverBrush" Color="{StaticResource ColorHover}"/>
-        <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource ColorBorder}"/>
-        <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource ColorTextPrimary}"/>
-        <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource ColorTextSecondary}"/>
-        <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource ColorTextMuted}"/>
-
-        <x:Double x:Key="SliderTrackThemeHeight">8</x:Double>
-    </Window.Resources>
+    <Window.Styles>
+        <StyleInclude Source="avares://MoonTTS.Avalonia/Styles/SettingsTheme.axaml"/>
+    </Window.Styles>
 
     <Panel Margin="6">
 
@@ -70,139 +42,91 @@
 
             <StackPanel Spacing="5" Name="QuickSettings">
                 <!-- Header -->
-                <Grid 
-                    ColumnDefinitions="*,Auto,Auto"
-                    >
-                    <TextBlock 
-                        Text="{Binding L.Strings.QuickSettingsTitle}" 
-                        FontSize="18" 
-                        Background="{StaticResource SurfaceBrush}" 
-                        FontWeight="Bold" 
-                        Foreground="{StaticResource TextPrimaryBrush}" 
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBlock
+                        Text="{Binding L.Strings.QuickSettingsTitle}"
+                        FontSize="18"
+                        FontWeight="Bold"
+                        Foreground="{DynamicResource TextPrimaryBrush}"
                         VerticalAlignment="Center"/>
-                    
-                    <Panel Grid.Column="1" Margin="0,0,6,0">
-                        <Button Name="SwitchAdvancedBtn" Classes="btn-icon"
-                                AutomationProperties.Name="{Binding L.Strings.SwitchSettingsModeAria}"
-                                Command="{Binding SwitchToAdvancedCommand}">
-                            <Path Data="M16 4h4v4 M14 10l6-6 M8 20H4v-4 M4 20l6-6 M16 20h4v-4 M14 14l6 6 M8 4H4v4 M4 4l6 6"
-                                  Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="2" Width="14" Height="14" Stretch="Uniform"/>
-                        </Button>
-                        <Popup IsOpen="{Binding IsPointerOver, ElementName=SwitchAdvancedBtn}"
-                               PlacementTarget="{Binding ElementName=SwitchAdvancedBtn}"
-                               Placement="Bottom"
-                               VerticalOffset="6"
-                               IsLightDismissEnabled="False">
-                            <Border Classes="tooltip-popup">
-                                <TextBlock Text="{Binding L.Strings.AdvancedSettingsTooltip}" Classes="tooltip-popup-text"/>
-                            </Border>
-                        </Popup>
-                    </Panel>
 
-                    <Panel Grid.Column="2">
-                        <Button Name="CloseSettingsBtn" Classes="btn-icon"
-                                AutomationProperties.Name="{Binding L.Strings.CloseSettingsAria}"
-                                Command="{Binding CloseCommand}">
-                            <Path Data="M18 6l-12 12 M6 6l12 12" Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="2" Width="12" Height="12" Stretch="Uniform"/>
-                        </Button>
-                        <Popup IsOpen="{Binding IsPointerOver, ElementName=CloseSettingsBtn}"
-                               PlacementTarget="{Binding ElementName=CloseSettingsBtn}"
-                               Placement="Bottom"
-                               VerticalOffset="6"
-                               IsLightDismissEnabled="False">
-                            <Border Classes="tooltip-popup">
-                                <TextBlock Text="{Binding L.Strings.CloseEscapeTooltip}" Classes="tooltip-popup-text"/>
-                            </Border>
-                        </Popup>
-                    </Panel>
+                    <Button Grid.Column="1"
+                            Margin="0,0,6,0"
+                            Name="SwitchAdvancedBtn"
+                            Classes="btn-icon"
+                            AutomationProperties.Name="{Binding L.Strings.SwitchSettingsModeAria}"
+                            AutomationProperties.HelpText="{Binding L.Strings.AdvancedSettingsTooltip}"
+                            ToolTip.Tip="{Binding L.Strings.AdvancedSettingsTooltip}"
+                            Command="{Binding SwitchToAdvancedCommand}">
+                        <Path Data="M16 4h4v4 M14 10l6-6 M8 20H4v-4 M4 20l6-6 M16 20h4v-4 M14 14l6 6 M8 4H4v4 M4 4l6 6"
+                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" Width="14" Height="14" Stretch="Uniform"/>
+                    </Button>
+
+                    <Button Grid.Column="2"
+                            Name="CloseSettingsBtn"
+                            Classes="btn-icon"
+                            AutomationProperties.Name="{Binding L.Strings.CloseSettingsAria}"
+                            AutomationProperties.HelpText="{Binding L.Strings.CloseEscapeTooltip}"
+                            ToolTip.Tip="{Binding L.Strings.CloseEscapeTooltip}"
+                            Command="{Binding CloseCommand}">
+                        <Path Data="M18 6l-12 12 M6 6l12 12" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" Width="12" Height="12" Stretch="Uniform"/>
+                    </Button>
                 </Grid>
-
 
                 <!-- Model & Voice Selection -->
                 <Border Classes="card-section" Name="ModelSel">
                     <StackPanel Spacing="10">
-                        <Grid ColumnDefinitions="75,*">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding L.Strings.ModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                                <Panel VerticalAlignment="Center">
-                                    <Button Name="QuickInfoBtn" Classes="btn-info"
-                                            AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
-                                            Command="{Binding NavigateToEngineManagementCommand}">
-                                        <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
-                                              Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.8"
-                                              StrokeLineCap="Round" StrokeJoin="Round"
-                                              Width="13" Height="13" Stretch="Uniform"/>
-                                    </Button>
-                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=QuickInfoBtn}"
-                                           PlacementTarget="{Binding ElementName=QuickInfoBtn}"
-                                           Placement="Bottom"
-                                           VerticalOffset="6"
-                                           IsLightDismissEnabled="False">
-                                        <Border Background="{StaticResource SurfaceBrush}"
-                                                BorderBrush="{StaticResource BorderBrush}"
-                                                BorderThickness="1"
-                                                CornerRadius="8"
-                                                Padding="10,8"
-                                                MaxWidth="240">
-                                            <Border.BoxShadow>
-                                                <BoxShadows>0 4 12 0 #20000000</BoxShadows>
-                                            </Border.BoxShadow>
-                                            <TextBlock Text="{Binding L.Strings.DownloadEngineInfoTooltip}"
-                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                       FontSize="12"
-                                                       TextWrapping="Wrap"/>
-                                        </Border>
-                                    </Popup>
-                                </Panel>
+                        <Grid ColumnDefinitions="82,*">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock x:Name="QuickModelLabel" Text="{Binding L.Strings.ModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                                <Button Name="QuickInfoBtn" Classes="btn-info"
+                                        AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
+                                        AutomationProperties.HelpText="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                                        ToolTip.Tip="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                                        Command="{Binding NavigateToEngineManagementCommand}">
+                                    <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
+                                          Stroke="{DynamicResource InfoIconBrush}" StrokeThickness="1.8"
+                                          StrokeLineCap="Round" StrokeJoin="Round"
+                                          Width="14" Height="14" Stretch="Uniform"/>
+                                </Button>
                             </StackPanel>
-                            <ComboBox Grid.Column="1" Classes="model-selector" ItemsSource="{Binding AvailableModels}" SelectedItem="{Binding SelectedModel}" HorizontalAlignment="Stretch">
+                            <ComboBox Grid.Column="1"
+                                      x:Name="QuickModelCombo"
+                                      Classes="model-selector"
+                                      AutomationProperties.LabeledBy="{Binding #QuickModelLabel}"
+                                      ItemsSource="{Binding AvailableModels}"
+                                      SelectedItem="{Binding SelectedModel}"
+                                      HorizontalAlignment="Stretch">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="valueObjects:ModelMetadata">
-                                        <Panel Name="ModelRow" Background="Transparent" PointerPressed="OnModelRowPointerPressed">
+                                        <Panel Name="ModelRow"
+                                               Background="Transparent"
+                                               ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
+                                               ToolTip.ShowDelay="300"
+                                               PointerPressed="OnModelRowPointerPressed"
+                                               KeyDown="OnModelRowKeyDown">
                                             <TextBlock Text="{Binding DisplayName}" IsVisible="{Binding !IsSeparator}"
                                                        Classes.unavailable="{Binding !IsSelectable}"/>
                                             <StackPanel IsVisible="{Binding IsSeparator}" Spacing="4" Margin="0,4,0,2">
-                                                <Separator Background="{StaticResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
+                                                <Separator Background="{DynamicResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
                                                 <TextBlock Text="{Binding DisplayName}" FontSize="10" FontWeight="Bold"
-                                                           Foreground="{StaticResource TextMutedBrush}"/>
+                                                           Foreground="{DynamicResource TextMutedBrush}"/>
                                             </StackPanel>
-                                            <!-- Info card shown under the cursor while hovering a model that is not downloaded yet -->
-                                            <Popup PlacementTarget="{Binding ElementName=ModelRow}"
-                                                   Placement="Pointer"
-                                                   HorizontalOffset="12"
-                                                   VerticalOffset="18"
-                                                   IsLightDismissEnabled="False"
-                                                   IsHitTestVisible="False">
-                                                <Popup.IsOpen>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="IsPointerOver" ElementName="ModelRow"/>
-                                                        <Binding Path="IsUnavailable"/>
-                                                    </MultiBinding>
-                                                </Popup.IsOpen>
-                                                <Border Background="{StaticResource SurfaceBrush}"
-                                                        BorderBrush="{StaticResource BorderBrush}"
-                                                        BorderThickness="1"
-                                                        CornerRadius="8"
-                                                        Padding="10,8"
-                                                        MaxWidth="240">
-                                                    <Border.BoxShadow>
-                                                        <BoxShadows>0 4 12 0 #20000000</BoxShadows>
-                                                    </Border.BoxShadow>
-                                                    <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                                               FontSize="12"
-                                                               TextWrapping="Wrap"/>
-                                                </Border>
-                                            </Popup>
                                         </Panel>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                         </Grid>
-                        
-                        <Grid ColumnDefinitions="70,*">
-                            <TextBlock Text="{Binding L.Strings.VoiceLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableVoices}" SelectedItem="{Binding SelectedVoice}" PlaceholderText="{Binding VoicePlaceholderText}" IsEnabled="{Binding !IsLoadingVoices}" HorizontalAlignment="Stretch">
+
+                        <Grid ColumnDefinitions="82,*">
+                            <TextBlock x:Name="QuickVoiceLabel" Text="{Binding L.Strings.VoiceLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1"
+                                      AutomationProperties.LabeledBy="{Binding #QuickVoiceLabel}"
+                                      ItemsSource="{Binding AvailableVoices}"
+                                      SelectedItem="{Binding SelectedVoice}"
+                                      PlaceholderText="{Binding VoicePlaceholderText}"
+                                      IsEnabled="{Binding !IsLoadingVoices}"
+                                      HorizontalAlignment="Stretch">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="valueObjects:VoiceInfo">
                                         <TextBlock Text="{Binding DisplayName}"/>
@@ -217,11 +141,15 @@
                 <Border Classes="card-section">
                     <StackPanel Spacing="8">
                         <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="{Binding L.Strings.AudioOutputLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnablePrimaryPlayback}" OnContent="" OffContent=""/>
+                            <TextBlock x:Name="QuickPrimaryLabel" Text="{Binding L.Strings.AudioOutputLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                            <ToggleSwitch Grid.Column="1"
+                                          AutomationProperties.LabeledBy="{Binding #QuickPrimaryLabel}"
+                                          IsChecked="{Binding EnablePrimaryPlayback}"
+                                          OnContent="" OffContent=""/>
                         </Grid>
-                        <ComboBox ItemsSource="{Binding AvailableOutputDevices}" 
-                                  SelectedItem="{Binding SelectedPrimaryDevice}" 
+                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioOutputLabel}"
+                                  ItemsSource="{Binding AvailableOutputDevices}"
+                                  SelectedItem="{Binding SelectedPrimaryDevice}"
                                   HorizontalAlignment="Stretch">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="entities:AudioDeviceInfo">
@@ -230,9 +158,11 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                         <Grid ColumnDefinitions="*,40">
-                            <Slider Minimum="0" Maximum="100" Value="{Binding PrimaryVolume}"/>
+                            <Slider Minimum="0" Maximum="100"
+                                    AutomationProperties.Name="{Binding L.Strings.AudioOutputLabel}"
+                                    Value="{Binding PrimaryVolume}"/>
                             <TextBlock Grid.Column="1" Text="{Binding PrimaryVolume, StringFormat={}{0}%}"
-                                       FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
                         </Grid>
                     </StackPanel>
@@ -242,11 +172,15 @@
                 <Border Classes="card-section">
                     <StackPanel Spacing="8">
                         <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="{Binding L.Strings.MonitoringLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableMonitorPlayback}" OnContent="" OffContent=""/>
+                            <TextBlock x:Name="QuickMonitorLabel" Text="{Binding L.Strings.MonitoringLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                            <ToggleSwitch Grid.Column="1"
+                                          AutomationProperties.LabeledBy="{Binding #QuickMonitorLabel}"
+                                          IsChecked="{Binding EnableMonitorPlayback}"
+                                          OnContent="" OffContent=""/>
                         </Grid>
-                        <ComboBox ItemsSource="{Binding AvailableOutputDevices}" 
-                                  SelectedItem="{Binding SelectedMonitorDevice}" 
+                        <ComboBox AutomationProperties.Name="{Binding L.Strings.MonitoringLabel}"
+                                  ItemsSource="{Binding AvailableOutputDevices}"
+                                  SelectedItem="{Binding SelectedMonitorDevice}"
                                   HorizontalAlignment="Stretch">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="entities:AudioDeviceInfo">
@@ -255,29 +189,42 @@
                             </ComboBox.ItemTemplate>
                         </ComboBox>
                         <Grid ColumnDefinitions="*,40">
-                            <Slider Minimum="0" Maximum="100" Value="{Binding MonitorVolume}"/>
+                            <Slider Minimum="0" Maximum="100"
+                                    AutomationProperties.Name="{Binding L.Strings.MonitoringLabel}"
+                                    Value="{Binding MonitorVolume}"/>
                             <TextBlock Grid.Column="1" Text="{Binding MonitorVolume, StringFormat={}{0}%}"
-                                       FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" HorizontalAlignment="Right"/>
                         </Grid>
                     </StackPanel>
                 </Border>
             </StackPanel>
         </Border>
-        <Popup Name="ErrorPopup" IsOpen="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+
+        <Popup Name="ErrorPopup"
+               IsOpen="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                PlacementTarget="{Binding ElementName=ModelSel}"
                Placement="Bottom"
                HorizontalAlignment="Center"
                IsLightDismissEnabled="True">
-            <Border Width="250"
-                    Background="{StaticResource ColorDanger}"
+            <Border Width="270"
+                    Background="{DynamicResource DangerBrush}"
                     CornerRadius="8"
-                    Padding="16">
-                <TextBlock Text="{Binding ModelStatusMessage}" 
-                           Foreground="White" 
-                           TextWrapping="Wrap"
-                           FontWeight="Medium"
-                           TextAlignment="Center"/>
+                    Padding="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{Binding ModelStatusMessage}"
+                               AutomationProperties.LiveSetting="Assertive"
+                               Foreground="{DynamicResource OnAccentBrush}"
+                               TextWrapping="Wrap"
+                               FontWeight="Medium"
+                               VerticalAlignment="Center"/>
+                    <Button Grid.Column="1"
+                            Content="✕"
+                            Classes="btn-icon"
+                            Foreground="{DynamicResource OnAccentBrush}"
+                            AutomationProperties.Name="{Binding L.Strings.CloseSettingsAria}"
+                            Command="{Binding ClearModelStatusCommand}"/>
+                </Grid>
             </Border>
         </Popup>
 
@@ -291,20 +238,22 @@
 
             <Grid ColumnDefinitions="210,*">
                 <!-- Left Sidebar -->
-                <Border Grid.Column="0" Background="{StaticResource BackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0" Padding="16">
+                <Border Grid.Column="0" Background="{DynamicResource BackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0" Padding="16">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Bottom" Spacing="8">
-                            <Button Content="{Binding L.Strings.BackToQuickSettings}" Command="{Binding SwitchToQuickCommand}" 
-                                    Background="Transparent" Foreground="{StaticResource PrimaryBrush}" FontWeight="Bold" 
+                            <Button Content="{Binding L.Strings.BackToQuickSettings}" Command="{Binding SwitchToQuickCommand}"
+                                    Background="Transparent" Foreground="{DynamicResource PrimaryBrush}" FontWeight="Bold"
+                                    MinHeight="32"
                                     HorizontalAlignment="Stretch" Cursor="Hand"/>
-                            <Button Content="{Binding L.Strings.ExitMoonTts}" Command="{Binding ExitAppCommand}" 
-                                    Background="Transparent" Foreground="{StaticResource DangerBrush}" FontWeight="Bold" 
+                            <Button Content="{Binding L.Strings.ExitMoonTts}" Command="{Binding ExitAppCommand}"
+                                    Background="Transparent" Foreground="{DynamicResource DangerBrush}" FontWeight="Bold"
+                                    MinHeight="32"
                                     HorizontalAlignment="Stretch" Cursor="Hand"/>
                         </StackPanel>
 
                         <StackPanel Spacing="4">
-                            <TextBlock Text="{Binding L.Strings.AdvancedHeader}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" Margin="8,0,0,8"/>
-                            <Button Content="{Binding L.Strings.GeneralTab}" Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:AdvancedTab.General}" Classes.active="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.General}}" Classes="nav-item"/>
+                            <TextBlock Text="{Binding L.Strings.AdvancedHeader}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,8"/>
+                            <Button x:Name="AdvGeneralNavBtn" Content="{Binding L.Strings.GeneralTab}" Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:AdvancedTab.General}" Classes.active="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.General}}" Classes="nav-item"/>
                             <Button Content="{Binding L.Strings.AudioTab}" Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:AdvancedTab.Audio}" Classes.active="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Audio}}" Classes="nav-item"/>
                             <Button Content="{Binding L.Strings.DictionaryTab}" Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:AdvancedTab.Dictionary}" Classes.active="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Dictionary}}" Classes="nav-item"/>
                             <Button Content="{Binding L.Strings.TtsEngineTab}" Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:AdvancedTab.Engine}" Classes.active="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Engine}}" Classes="nav-item"/>
@@ -316,7 +265,7 @@
                 </Border>
 
                 <!-- Right Content Area -->
-                <Border Grid.Column="1" Padding="24" Background="{StaticResource SurfaceBrush}">
+                <Border Grid.Column="1" Padding="24" Background="{DynamicResource SurfaceBrush}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <Panel>
                             <!-- General Tab -->
@@ -324,8 +273,12 @@
                                 <TextBlock Text="{Binding L.Strings.GeneralSettingsTitle}" Classes="section-title"/>
                                 <TextBlock Text="{Binding L.Strings.GeneralSettingsDesc}" Classes="section-desc"/>
                                 <Grid ColumnDefinitions="*,200" Margin="0,0,0,4">
-                                    <TextBlock Text="{Binding L.Strings.LanguageLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                                    <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableLanguages}" SelectedItem="{Binding SelectedLanguage}" HorizontalAlignment="Stretch">
+                                    <TextBlock x:Name="LanguageSettingLabel" Text="{Binding L.Strings.LanguageLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                                    <ComboBox Grid.Column="1"
+                                              AutomationProperties.LabeledBy="{Binding #LanguageSettingLabel}"
+                                              ItemsSource="{Binding AvailableLanguages}"
+                                              SelectedItem="{Binding SelectedLanguage}"
+                                              HorizontalAlignment="Stretch">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate x:DataType="entities:LanguageOption">
                                                 <TextBlock Text="{Binding DisplayName}"/>
@@ -348,30 +301,46 @@
                                 <Border Classes="card-section">
                                     <StackPanel Spacing="10">
                                         <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding L.Strings.AudioPlaybackLabel}" Classes="field-label"/>
-                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnablePrimaryPlayback}" OnContent="" OffContent=""/>
+                                            <TextBlock x:Name="AdvPrimaryLabel" Text="{Binding L.Strings.AudioPlaybackLabel}" Classes="field-label"/>
+                                            <ToggleSwitch Grid.Column="1"
+                                                          AutomationProperties.LabeledBy="{Binding #AdvPrimaryLabel}"
+                                                          IsChecked="{Binding EnablePrimaryPlayback}"
+                                                          OnContent="" OffContent=""/>
                                         </Grid>
-                                        <ComboBox ItemsSource="{Binding AvailableOutputDevices}" SelectedItem="{Binding SelectedPrimaryDevice}" HorizontalAlignment="Stretch">
+                                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioPlaybackLabel}"
+                                                  ItemsSource="{Binding AvailableOutputDevices}"
+                                                  SelectedItem="{Binding SelectedPrimaryDevice}"
+                                                  HorizontalAlignment="Stretch">
                                             <ComboBox.ItemTemplate><DataTemplate x:DataType="entities:AudioDeviceInfo"><TextBlock Text="{Binding DeviceName}"/></DataTemplate></ComboBox.ItemTemplate>
                                         </ComboBox>
                                         <Grid ColumnDefinitions="*,40">
-                                            <Slider Minimum="0" Maximum="100" Value="{Binding PrimaryVolume}"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding PrimaryVolume, StringFormat={}{0}%}" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            <Slider Minimum="0" Maximum="100"
+                                                    AutomationProperties.Name="{Binding L.Strings.AudioPlaybackLabel}"
+                                                    Value="{Binding PrimaryVolume}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding PrimaryVolume, StringFormat={}{0}%}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                         </Grid>
                                     </StackPanel>
                                 </Border>
                                 <Border Classes="card-section">
                                     <StackPanel Spacing="10">
                                         <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding L.Strings.AudioMonitoringVirtualMicLabel}" Classes="field-label"/>
-                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableMonitorPlayback}" OnContent="" OffContent=""/>
+                                            <TextBlock x:Name="AdvMonitorLabel" Text="{Binding L.Strings.AudioMonitoringVirtualMicLabel}" Classes="field-label"/>
+                                            <ToggleSwitch Grid.Column="1"
+                                                          AutomationProperties.LabeledBy="{Binding #AdvMonitorLabel}"
+                                                          IsChecked="{Binding EnableMonitorPlayback}"
+                                                          OnContent="" OffContent=""/>
                                         </Grid>
-                                        <ComboBox ItemsSource="{Binding AvailableOutputDevices}" SelectedItem="{Binding SelectedMonitorDevice}" HorizontalAlignment="Stretch">
+                                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioMonitoringVirtualMicLabel}"
+                                                  ItemsSource="{Binding AvailableOutputDevices}"
+                                                  SelectedItem="{Binding SelectedMonitorDevice}"
+                                                  HorizontalAlignment="Stretch">
                                             <ComboBox.ItemTemplate><DataTemplate x:DataType="entities:AudioDeviceInfo"><TextBlock Text="{Binding DeviceName}"/></DataTemplate></ComboBox.ItemTemplate>
                                         </ComboBox>
                                         <Grid ColumnDefinitions="*,40">
-                                            <Slider Minimum="0" Maximum="100" Value="{Binding MonitorVolume}"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding MonitorVolume, StringFormat={}{0}%}" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            <Slider Minimum="0" Maximum="100"
+                                                    AutomationProperties.Name="{Binding L.Strings.AudioMonitoringVirtualMicLabel}"
+                                                    Value="{Binding MonitorVolume}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding MonitorVolume, StringFormat={}{0}%}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -384,31 +353,36 @@
                                     <StackPanel Spacing="10">
                                         <TextBlock Text="{Binding L.Strings.AddWordReplacementLabel}" Classes="field-label"/>
                                         <Grid ColumnDefinitions="*,*,Auto">
-                                            <TextBox Text="{Binding Dictionary.NewDictOriginal}" PlaceholderText="{Binding L.Strings.OriginalWordPlaceholder}" Margin="0,0,6,0"/>
-                                            <TextBox Grid.Column="1" Text="{Binding Dictionary.NewDictSpelling}" PlaceholderText="{Binding L.Strings.SpellingReplacementPlaceholder}" Margin="0,0,6,0"/>
+                                            <TextBox Text="{Binding Dictionary.NewDictOriginal}"
+                                                     AutomationProperties.Name="{Binding L.Strings.OriginalWordPlaceholder}"
+                                                     PlaceholderText="{Binding L.Strings.OriginalWordPlaceholder}"
+                                                     Margin="0,0,6,0"/>
+                                            <TextBox Grid.Column="1"
+                                                     Text="{Binding Dictionary.NewDictSpelling}"
+                                                     AutomationProperties.Name="{Binding L.Strings.SpellingReplacementPlaceholder}"
+                                                     PlaceholderText="{Binding L.Strings.SpellingReplacementPlaceholder}"
+                                                     Margin="0,0,6,0"/>
                                             <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding Dictionary.AddEntryCommand}" Classes="btn-primary" Cursor="Hand"/>
                                         </Grid>
                                         <CheckBox Content="{Binding L.Strings.CaseSensitiveCheck}" IsChecked="{Binding Dictionary.NewDictCaseSensitive}"/>
                                     </StackPanel>
                                 </Border>
-                                <ListBox ItemsSource="{Binding Dictionary.Entries}" Height="200" Classes="data-list">
+                                <ListBox ItemsSource="{Binding Dictionary.Entries}"
+                                         AutomationProperties.Name="{Binding L.Strings.PhoneticDictionaryTitle}"
+                                         Height="200"
+                                         Classes="data-list">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="entities:DictionaryEntry">
                                             <Grid ColumnDefinitions="*,*,Auto">
                                                 <TextBlock Text="{Binding Original}" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Spelling}" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center"/>
-                                                <Panel Grid.Column="2">
-                                                    <Button Name="DeleteDictBtn" AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteDictionaryEntryAria}" Content="✕" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Dictionary.DeleteEntryCommand}" CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
-                                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=DeleteDictBtn}"
-                                                           PlacementTarget="{Binding ElementName=DeleteDictBtn}"
-                                                           Placement="Top"
-                                                           VerticalOffset="-4"
-                                                           IsLightDismissEnabled="False">
-                                                        <Border Classes="tooltip-popup">
-                                                            <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}" Classes="tooltip-popup-text"/>
-                                                        </Border>
-                                                    </Popup>
-                                                </Panel>
+                                                <TextBlock Grid.Column="1" Text="{Binding Spelling}" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center"/>
+                                                <Button Grid.Column="2"
+                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteDictionaryEntryAria}"
+                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                                        Content="✕"
+                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Dictionary.DeleteEntryCommand}"
+                                                        CommandParameter="{Binding Id}"
+                                                        Classes="btn-icon btn-delete"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -419,85 +393,54 @@
                             <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Engine}}">
                                 <TextBlock Text="{Binding L.Strings.TtsEngineConfigTitle}" Classes="section-title"/>
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding L.Strings.ActiveModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                                    <Panel VerticalAlignment="Center">
-                                        <Button Name="AdvancedInfoBtn" Classes="btn-info"
-                                                AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
-                                                Command="{Binding NavigateToEngineManagementCommand}">
-                                            <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
-                                                  Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.8"
-                                                  StrokeLineCap="Round" StrokeJoin="Round"
-                                                  Width="13" Height="13" Stretch="Uniform"/>
-                                        </Button>
-                                        <Popup IsOpen="{Binding IsPointerOver, ElementName=AdvancedInfoBtn}"
-                                               PlacementTarget="{Binding ElementName=AdvancedInfoBtn}"
-                                               Placement="Bottom"
-                                               VerticalOffset="6"
-                                               IsLightDismissEnabled="False">
-                                            <Border Background="{StaticResource SurfaceBrush}"
-                                                    BorderBrush="{StaticResource BorderBrush}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="8"
-                                                    Padding="10,8"
-                                                    MaxWidth="260">
-                                                <Border.BoxShadow>
-                                                    <BoxShadows>0 4 12 0 #20000000</BoxShadows>
-                                                </Border.BoxShadow>
-                                                <TextBlock Text="{Binding L.Strings.DownloadEngineInfoTooltip}"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                           FontSize="12"
-                                                           TextWrapping="Wrap"/>
-                                            </Border>
-                                        </Popup>
-                                    </Panel>
+                                    <TextBlock x:Name="AdvActiveModelLabel" Text="{Binding L.Strings.ActiveModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
+                                    <Button Name="AdvancedInfoBtn" Classes="btn-info"
+                                            AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
+                                            AutomationProperties.HelpText="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                                            ToolTip.Tip="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                                            Command="{Binding NavigateToEngineManagementCommand}">
+                                        <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
+                                              Stroke="{DynamicResource InfoIconBrush}" StrokeThickness="1.8"
+                                              StrokeLineCap="Round" StrokeJoin="Round"
+                                              Width="14" Height="14" Stretch="Uniform"/>
+                                    </Button>
                                 </StackPanel>
-                                <ComboBox Classes="model-selector" ItemsSource="{Binding AvailableModels}" SelectedItem="{Binding SelectedModel}" HorizontalAlignment="Stretch">
+                                <ComboBox Classes="model-selector"
+                                          AutomationProperties.LabeledBy="{Binding #AdvActiveModelLabel}"
+                                          ItemsSource="{Binding AvailableModels}"
+                                          SelectedItem="{Binding SelectedModel}"
+                                          HorizontalAlignment="Stretch">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="valueObjects:ModelMetadata">
-                                            <Panel Name="ModelRow" Background="Transparent" PointerPressed="OnModelRowPointerPressed">
+                                            <Panel Name="ModelRow"
+                                                   Background="Transparent"
+                                                   ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
+                                                   ToolTip.ShowDelay="300"
+                                                   PointerPressed="OnModelRowPointerPressed"
+                                                   KeyDown="OnModelRowKeyDown">
                                                 <TextBlock Text="{Binding DisplayName}" IsVisible="{Binding !IsSeparator}"
                                                            Classes.unavailable="{Binding !IsSelectable}"/>
                                                 <StackPanel IsVisible="{Binding IsSeparator}" Spacing="4" Margin="0,4,0,2">
-                                                    <Separator Background="{StaticResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
+                                                    <Separator Background="{DynamicResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
                                                     <TextBlock Text="{Binding DisplayName}" FontSize="10" FontWeight="Bold"
-                                                               Foreground="{StaticResource TextMutedBrush}"/>
+                                                               Foreground="{DynamicResource TextMutedBrush}"/>
                                                 </StackPanel>
-                                            <!-- Info card shown under the cursor while hovering a model that is not downloaded yet -->
-                                            <Popup PlacementTarget="{Binding ElementName=ModelRow}"
-                                                   Placement="Pointer"
-                                                   HorizontalOffset="12"
-                                                   VerticalOffset="18"
-                                                   IsLightDismissEnabled="False"
-                                                   IsHitTestVisible="False">
-                                                <Popup.IsOpen>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="IsPointerOver" ElementName="ModelRow"/>
-                                                        <Binding Path="IsUnavailable"/>
-                                                    </MultiBinding>
-                                                </Popup.IsOpen>
-                                                <Border Background="{StaticResource SurfaceBrush}"
-                                                        BorderBrush="{StaticResource BorderBrush}"
-                                                        BorderThickness="1"
-                                                        CornerRadius="8"
-                                                        Padding="10,8"
-                                                        MaxWidth="240">
-                                                    <Border.BoxShadow>
-                                                        <BoxShadows>0 4 12 0 #20000000</BoxShadows>
-                                                    </Border.BoxShadow>
-                                                    <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
-                                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                                               FontSize="12"
-                                                               TextWrapping="Wrap"/>
-                                                </Border>
-                                            </Popup>
                                             </Panel>
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                <TextBlock Text="{Binding ModelStatusMessage}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
+                                <TextBlock Text="{Binding ModelStatusMessage}"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           Foreground="{DynamicResource DangerBrush}"
+                                           TextWrapping="Wrap"
                                            IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                                <TextBlock Text="{Binding L.Strings.VoicePresetLabel}" Classes="field-label"/>
-                                <ComboBox ItemsSource="{Binding AvailableVoices}" SelectedItem="{Binding SelectedVoice}" PlaceholderText="{Binding VoicePlaceholderText}" IsEnabled="{Binding !IsLoadingVoices}" HorizontalAlignment="Stretch">
+                                <TextBlock x:Name="AdvVoiceLabel" Text="{Binding L.Strings.VoicePresetLabel}" Classes="field-label"/>
+                                <ComboBox AutomationProperties.LabeledBy="{Binding #AdvVoiceLabel}"
+                                          ItemsSource="{Binding AvailableVoices}"
+                                          SelectedItem="{Binding SelectedVoice}"
+                                          PlaceholderText="{Binding VoicePlaceholderText}"
+                                          IsEnabled="{Binding !IsLoadingVoices}"
+                                          HorizontalAlignment="Stretch">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="valueObjects:VoiceInfo">
                                             <TextBlock Text="{Binding DisplayName}"/>
@@ -505,12 +448,16 @@
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                                 <Grid ColumnDefinitions="*,50">
-                                    <TextBlock Text="{Binding L.Strings.SynthesisSpeedLabel}" Classes="field-label"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding SpeechSpeed, StringFormat={}{0:0.0}x}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                    <TextBlock x:Name="AdvSpeedLabel" Text="{Binding L.Strings.SynthesisSpeedLabel}" Classes="field-label"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding SpeechSpeed, StringFormat={}{0:0.0}x}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
                                 </Grid>
-                                <Slider Minimum="0.5" Maximum="2.0" Value="{Binding SpeechSpeed}"/>
-                                <TextBlock Text="{Binding L.Strings.CustomModelsDirectoryLabel}" Classes="field-label"/>
-                                <TextBox Text="{Binding CustomModelsDirectory}" PlaceholderText="{Binding L.Strings.CustomModelsDirectoryPlaceholder}"/>
+                                <Slider Minimum="0.5" Maximum="2.0"
+                                        AutomationProperties.LabeledBy="{Binding #AdvSpeedLabel}"
+                                        Value="{Binding SpeechSpeed}"/>
+                                <TextBlock x:Name="CustomModelsDirLabel" Text="{Binding L.Strings.CustomModelsDirectoryLabel}" Classes="field-label"/>
+                                <TextBox AutomationProperties.LabeledBy="{Binding #CustomModelsDirLabel}"
+                                         Text="{Binding CustomModelsDirectory}"
+                                         PlaceholderText="{Binding L.Strings.CustomModelsDirectoryPlaceholder}"/>
                             </StackPanel>
 
                             <!-- Engine Management Tab -->
@@ -520,7 +467,10 @@
                                     <Button Grid.Column="1" Content="{Binding L.Strings.RescanEnginesButton}" Command="{Binding EngineManagement.RescanEnginesCommand}" Classes="hotkey-btn" Cursor="Hand"/>
                                 </Grid>
                                 <TextBlock Text="{Binding L.Strings.EngineManagementDesc}" Classes="section-desc"/>
-                                <TextBlock Text="{Binding ModelStatusMessage}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
+                                <TextBlock Text="{Binding ModelStatusMessage}"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           Foreground="{DynamicResource DangerBrush}"
+                                           TextWrapping="Wrap"
                                            IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
                                 <ItemsControl ItemsSource="{Binding EngineManagement.ModelStatuses}">
@@ -529,9 +479,9 @@
                                             <Panel>
                                                 <!-- Engine Group Separator & Header -->
                                                 <StackPanel IsVisible="{Binding IsSeparator}" Margin="0,14,0,8" Spacing="6">
-                                                    <Separator Background="{StaticResource BorderBrush}" Height="1"/>
+                                                    <Separator Background="{DynamicResource BorderBrush}" Height="1"/>
                                                     <TextBlock Text="{Binding SeparatorTitle}" FontSize="13" FontWeight="Bold"
-                                                               Foreground="{StaticResource PrimaryBrush}"/>
+                                                               Foreground="{DynamicResource PrimaryBrush}"/>
                                                 </StackPanel>
 
                                                 <!-- Model Card -->
@@ -539,7 +489,7 @@
                                                     <StackPanel Spacing="8">
                                                         <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,12,0">
                                                             <TextBlock Text="{Binding Name}" FontWeight="Bold" TextWrapping="Wrap"/>
-                                                            <!-- Model Tags: Size, Ram usage, CPU usage -->
+                                                            <!-- Model Tags: Size, Ram usage, CPU usage, Languages -->
                                                             <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasTags}">
                                                                 <Border Classes="model-tag" IsVisible="{Binding SizeTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                                                     <TextBlock Text="{Binding SizeTag}" Classes="model-tag-text"/>
@@ -554,48 +504,25 @@
                                                                         IsVisible="{Binding CpuUsageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                                                     <TextBlock Text="{Binding CpuUsageTag}" Classes="model-tag-text"/>
                                                                 </Border>
-                                                                <Panel IsVisible="{Binding LanguageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                                    <Border Name="LanguageTagBorder" Classes="model-tag">
-                                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                            <TextBlock Text="{Binding LanguageTag}" Classes="model-tag-text" VerticalAlignment="Center"/>
-                                                                            <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
-                                                                                  Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="1.8"
-                                                                                  StrokeLineCap="Round" StrokeJoin="Round"
-                                                                                  Width="11" Height="11" Stretch="Uniform"
-                                                                                  VerticalAlignment="Center"
-                                                                                  IsVisible="{Binding HasMultipleLanguages}"/>
-                                                                        </StackPanel>
-                                                                    </Border>
-                                                                    <Popup PlacementTarget="{Binding ElementName=LanguageTagBorder}"
-                                                                           Placement="Bottom"
-                                                                           VerticalOffset="6"
-                                                                           IsLightDismissEnabled="False"
-                                                                           IsHitTestVisible="False">
-                                                                        <Popup.IsOpen>
-                                                                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                                                <Binding Path="IsPointerOver" ElementName="LanguageTagBorder"/>
-                                                                                <Binding Path="HasMultipleLanguages"/>
-                                                                            </MultiBinding>
-                                                                        </Popup.IsOpen>
-                                                                        <Border Background="{StaticResource SurfaceBrush}"
-                                                                                BorderBrush="{StaticResource BorderBrush}"
-                                                                                BorderThickness="1"
-                                                                                CornerRadius="8"
-                                                                                Padding="10,8"
-                                                                                MaxWidth="260">
-                                                                            <Border.BoxShadow>
-                                                                                <BoxShadows>0 4 12 0 #20000000</BoxShadows>
-                                                                            </Border.BoxShadow>
-                                                                            <TextBlock Text="{Binding LanguagesPopupText}"
-                                                                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                                                                       FontSize="12"
-                                                                                       TextWrapping="Wrap"/>
-                                                                        </Border>
-                                                                    </Popup>
-                                                                </Panel>
+                                                                <Border Name="LanguageTagBorder"
+                                                                        Classes="model-tag"
+                                                                        Focusable="{Binding HasMultipleLanguages}"
+                                                                        AutomationProperties.Name="{Binding LanguagesPopupText}"
+                                                                        ToolTip.Tip="{Binding LanguagesPopupText}"
+                                                                        IsVisible="{Binding LanguageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding LanguageTag}" Classes="model-tag-text" VerticalAlignment="Center"/>
+                                                                        <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
+                                                                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                                                                              StrokeLineCap="Round" StrokeJoin="Round"
+                                                                              Width="11" Height="11" Stretch="Uniform"
+                                                                              VerticalAlignment="Center"
+                                                                              IsVisible="{Binding HasMultipleLanguages}"/>
+                                                                    </StackPanel>
+                                                                </Border>
                                                             </WrapPanel>
                                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding L.Strings.InstalledBadge}" Foreground="{StaticResource SuccessBrush}" FontWeight="Bold"
+                                                                <TextBlock Text="{Binding L.Strings.InstalledBadge}" Foreground="{DynamicResource SuccessBrush}" FontWeight="Bold"
                                                                            VerticalAlignment="Center" IsVisible="{Binding IsDownloaded}"/>
                                                                 <Button Content="{Binding L.Strings.DeleteButton}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).EngineManagement.DeleteModelCommand}"
                                                                         CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding CanDelete}" Cursor="Hand"/>
@@ -605,7 +532,10 @@
                                                                         CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding IsDownloading}" Cursor="Hand"/>
                                                             </StackPanel>
                                                         </StackPanel>
-                                                        <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="100" Height="4" CornerRadius="2" IsVisible="{Binding IsDownloading}"/>
+                                                        <ProgressBar Value="{Binding Progress}"
+                                                                     AutomationProperties.Name="{Binding Name}"
+                                                                     Minimum="0" Maximum="100" Height="4" CornerRadius="2"
+                                                                     IsVisible="{Binding IsDownloading}"/>
                                                     </StackPanel>
                                                 </Border>
                                             </Panel>
@@ -624,6 +554,7 @@
                                 <Grid ColumnDefinitions="*,Auto">
                                     <Button Classes="hotkey-btn"
                                             Classes.recording="{Binding Hotkeys.IsRecordingToggleHotkey}"
+                                            AutomationProperties.Name="{Binding L.Strings.GlobalToggleShortcutLabel}"
                                             Content="{Binding Hotkeys.ToggleHotkeyDisplayText}"
                                             Command="{Binding Hotkeys.ToggleRecordingToggleHotkeyCommand}"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
@@ -632,12 +563,13 @@
                                             Classes="btn-primary" Margin="8,0,0,0"/>
                                 </Grid>
 
-                                <TextBlock Text="{Binding L.Strings.ActiveProfileLabel}" Classes="field-label"/>
+                                <TextBlock x:Name="ActiveProfileLabel" Text="{Binding L.Strings.ActiveProfileLabel}" Classes="field-label"/>
                                 <!-- Profile Selector & Editable Row Swap -->
                                 <Panel>
                                     <!-- Normal Selector Mode -->
                                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" IsVisible="{Binding !Hotkeys.IsEditingProfile}">
-                                        <ComboBox ItemsSource="{Binding Hotkeys.AvailableProfiles}"
+                                        <ComboBox AutomationProperties.LabeledBy="{Binding #ActiveProfileLabel}"
+                                                  ItemsSource="{Binding Hotkeys.AvailableProfiles}"
                                                   SelectedItem="{Binding Hotkeys.SelectedProfile}"
                                                   HorizontalAlignment="Stretch">
                                             <ComboBox.ItemTemplate>
@@ -659,7 +591,9 @@
 
                                     <!-- Editable Row Swap Mode -->
                                     <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding Hotkeys.IsEditingProfile}">
-                                        <TextBox Text="{Binding Hotkeys.NewProfileName}"
+                                        <TextBox x:Name="ProfileNameBox"
+                                                 AutomationProperties.Name="{Binding L.Strings.ProfileNamePlaceholder}"
+                                                 Text="{Binding Hotkeys.NewProfileName}"
                                                  PlaceholderText="{Binding L.Strings.ProfileNamePlaceholder}"
                                                  HorizontalAlignment="Stretch">
                                             <TextBox.KeyBindings>
@@ -682,58 +616,48 @@
                                             <!-- Phrase Hotkey Detection -->
                                             <Button Classes="hotkey-btn"
                                                     Classes.recording="{Binding Hotkeys.IsRecordingPhraseHotkey}"
+                                                    AutomationProperties.Name="{Binding L.Strings.AddPhraseShortcutLabel}"
                                                     Content="{Binding Hotkeys.PhraseHotkeyDisplayText}"
                                                     Command="{Binding Hotkeys.ToggleRecordingPhraseHotkeyCommand}"
                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBox Grid.Column="1" Text="{Binding Hotkeys.NewHotkeyPhrase}" PlaceholderText="{Binding L.Strings.PhraseToSynthesizePlaceholder}" Margin="0,0,6,0"/>
+                                            <TextBox Grid.Column="1"
+                                                     AutomationProperties.Name="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
+                                                     Text="{Binding Hotkeys.NewHotkeyPhrase}"
+                                                     PlaceholderText="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
+                                                     Margin="0,0,6,0"/>
                                             <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding Hotkeys.AddHotkeyPhraseCommand}" Classes="btn-primary" Cursor="Hand"/>
                                         </Grid>
-                                        <TextBlock Text="{Binding ModelStatusMessage}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"
+                                        <TextBlock Text="{Binding ModelStatusMessage}"
+                                                   AutomationProperties.LiveSetting="Polite"
+                                                   Foreground="{DynamicResource DangerBrush}"
+                                                   TextWrapping="Wrap"
                                                    IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                     </StackPanel>
                                 </Border>
-                                <ListBox ItemsSource="{Binding Hotkeys.HotkeyEntries}" Height="180" Classes="data-list">
+                                <ListBox ItemsSource="{Binding Hotkeys.HotkeyEntries}"
+                                         AutomationProperties.Name="{Binding L.Strings.GlobalHotkeysTitle}"
+                                         Height="180"
+                                         Classes="data-list">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="entities:HotkeyEntry">
                                             <Grid ColumnDefinitions="120,*,Auto,Auto">
                                                 <TextBlock Text="{Binding Hotkey}" FontWeight="Bold" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Panel Grid.Column="2" Margin="0,0,4,0">
-                                                    <Button Name="PlayHotkeyBtn" Content="▶"
-                                                            AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHotkeyPhraseAria}"
-                                                            Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.PlayHotkeyPhraseCommand}"
-                                                            CommandParameter="{Binding Id}" Classes="btn-icon"/>
-                                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=PlayHotkeyBtn}"
-                                                           PlacementTarget="{Binding ElementName=PlayHotkeyBtn}"
-                                                           Placement="Top"
-                                                           VerticalOffset="-4"
-                                                           IsLightDismissEnabled="False">
-                                                        <Border Classes="tooltip-popup">
-                                                            <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}" Classes="tooltip-popup-text"/>
-                                                        </Border>
-                                                    </Popup>
-                                                </Panel>
-                                                <Panel Grid.Column="3">
-                                                    <Button Name="DeleteHotkeyBtn" Content="✕"
-                                                            AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHotkeyAria}"
-                                                            Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.DeleteHotkeyPhraseCommand}"
-                                                            CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
-                                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=DeleteHotkeyBtn}"
-                                                           PlacementTarget="{Binding ElementName=DeleteHotkeyBtn}"
-                                                           Placement="Top"
-                                                           VerticalOffset="-4"
-                                                           IsLightDismissEnabled="False">
-                                                        <Border Classes="tooltip-popup">
-                                                            <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}" Classes="tooltip-popup-text"/>
-                                                        </Border>
-                                                    </Popup>
-                                                </Panel>
+                                                <Button Grid.Column="2" Margin="0,0,4,0" Content="▶"
+                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHotkeyPhraseAria}"
+                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}"
+                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.PlayHotkeyPhraseCommand}"
+                                                        CommandParameter="{Binding Id}" Classes="btn-icon"/>
+                                                <Button Grid.Column="3" Content="✕"
+                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHotkeyAria}"
+                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.DeleteHotkeyPhraseCommand}"
+                                                        CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
                             </StackPanel>
-
 
                             <!-- History Tab -->
                             <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.History}}">
@@ -741,35 +665,28 @@
                                     <TextBlock Text="{Binding L.Strings.SynthesisHistoryTitle}" Classes="section-title"/>
                                     <Button Grid.Column="1" Content="{Binding L.Strings.ClearAllButton}" Command="{Binding History.ClearAllCommand}" Classes="btn-danger" Cursor="Hand"/>
                                 </Grid>
-                                <ListBox ItemsSource="{Binding History.Entries}" Height="240" Classes="data-list">
+                                <ListBox ItemsSource="{Binding History.Entries}"
+                                         AutomationProperties.Name="{Binding L.Strings.SynthesisHistoryTitle}"
+                                         Height="240"
+                                         Classes="data-list">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="entities:HistoryEntry">
                                             <Grid ColumnDefinitions="*,Auto,Auto">
                                                 <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center"/>
-                                                <Panel Grid.Column="1" Margin="4,0">
-                                                    <Button Name="PlayHistoryBtn" AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHistoryEntryAria}" Content="▶" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.PlayItemCommand}" CommandParameter="{Binding Id}" Classes="btn-icon"/>
-                                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=PlayHistoryBtn}"
-                                                           PlacementTarget="{Binding ElementName=PlayHistoryBtn}"
-                                                           Placement="Top"
-                                                           VerticalOffset="-4"
-                                                           IsLightDismissEnabled="False">
-                                                        <Border Classes="tooltip-popup">
-                                                            <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}" Classes="tooltip-popup-text"/>
-                                                        </Border>
-                                                    </Popup>
-                                                </Panel>
-                                                <Panel Grid.Column="2">
-                                                    <Button Name="DeleteHistoryBtn" AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHistoryEntryAria}" Content="✕" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.DeleteItemCommand}" CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
-                                                    <Popup IsOpen="{Binding IsPointerOver, ElementName=DeleteHistoryBtn}"
-                                                           PlacementTarget="{Binding ElementName=DeleteHistoryBtn}"
-                                                           Placement="Top"
-                                                           VerticalOffset="-4"
-                                                           IsLightDismissEnabled="False">
-                                                        <Border Classes="tooltip-popup">
-                                                            <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}" Classes="tooltip-popup-text"/>
-                                                        </Border>
-                                                    </Popup>
-                                                </Panel>
+                                                <Button Grid.Column="1" Margin="4,0"
+                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHistoryEntryAria}"
+                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}"
+                                                        Content="▶"
+                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.PlayItemCommand}"
+                                                        CommandParameter="{Binding Id}"
+                                                        Classes="btn-icon"/>
+                                                <Button Grid.Column="2"
+                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHistoryEntryAria}"
+                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                                        Content="✕"
+                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.DeleteItemCommand}"
+                                                        CommandParameter="{Binding Id}"
+                                                        Classes="btn-icon btn-delete"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -781,200 +698,4 @@
             </Grid>
         </Border>
     </Panel>
-
-    <!-- Global Style Classes -->
-    <Window.Styles>
-        <Style Selector="Border.main-card">
-            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
-            <Setter Property="CornerRadius" Value="20"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-        </Style>
-        <Style Selector="Border.card-section">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="12"/>
-            <Setter Property="Margin" Value="4"/>
-            <Setter Property="BoxShadow" Value="0 2 8 0 #20000000"/>
-        </Style>
-        <Style Selector="TextBlock.section-title">
-            <Setter Property="FontSize" Value="20"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        </Style>
-        <Style Selector="TextBlock.section-desc">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-            <Setter Property="Margin" Value="0,-10,0,10"/>
-        </Style>
-        <Style Selector="TextBlock.field-label">
-            <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-        </Style>
-        <Style Selector="ComboBox">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        </Style>
-        <Style Selector="TextBox">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        </Style>
-        <Style Selector="Button.btn-primary">
-            <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="Button.btn-primary:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource PrimaryHoverBrush}"/>
-        </Style>
-        <Style Selector="Button.btn-danger">
-            <Setter Property="Background" Value="{StaticResource DangerBgBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="Button.btn-icon">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="Button.btn-delete">
-            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-        </Style>
-        <Style Selector="Button.btn-info">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Opacity" Value="0.6"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="Button.btn-info:pointerover">
-            <Setter Property="Opacity" Value="1.0"/>
-        </Style>
-        <Style Selector="Button.btn-info:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="Transparent"/>
-        </Style>
-        <Style Selector="Button.nav-item">
-            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            <Setter Property="HorizontalContentAlignment" Value="Left"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="Button.nav-item:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource HoverBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        </Style>
-        <Style Selector="Button.nav-item.active /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
-            <Setter Property="Foreground" Value="White"/>
-        </Style>
-        <Style Selector="Button.nav-item.active">
-            <Setter Property="Foreground" Value="White"/>
-        </Style>
-        <Style Selector="ListBox.data-list">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-        </Style>
-        <Style Selector="Button.hotkey-btn">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="10,6"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="Button.hotkey-btn:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource HoverBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}"/>
-        </Style>
-        <Style Selector="Button.hotkey-btn.recording">
-            <Setter Property="Background" Value="{StaticResource DangerBgBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}"/>
-            <Setter Property="FontWeight" Value="Bold"/>
-        </Style>
-        <Style Selector="ComboBox.model-selector ComboBoxItem" x:DataType="valueObjects:ModelMetadata">
-            <Setter Property="IsEnabled" Value="{Binding !IsSeparator}"/>
-            <Setter Property="IsHitTestVisible" Value="{Binding !IsSeparator}"/>
-        </Style>
-        <Style Selector="TextBlock.unavailable">
-            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
-            <Setter Property="Opacity" Value="0.5"/>
-        </Style>
-        <Style Selector="Border.model-tag">
-            <Setter Property="Background" Value="#F3F4F6"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
-            <Setter Property="Padding" Value="6,2"/>
-            <Setter Property="Margin" Value="0,2,6,2"/>
-        </Style>
-        <Style Selector="TextBlock.model-tag-text">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-low">
-            <Setter Property="Background" Value="#ECFDF5"/>
-            <Setter Property="BorderBrush" Value="#A7F3D0"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-low > TextBlock">
-            <Setter Property="Foreground" Value="#065F46"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-medium">
-            <Setter Property="Background" Value="#FFFBEB"/>
-            <Setter Property="BorderBrush" Value="#FDE68A"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-medium > TextBlock">
-            <Setter Property="Foreground" Value="#92400E"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-high">
-            <Setter Property="Background" Value="{StaticResource DangerBgBrush}"/>
-            <Setter Property="BorderBrush" Value="#FECACA"/>
-        </Style>
-        <Style Selector="Border.model-tag.cpu-high > TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-        </Style>
-        <Style Selector="Border.tooltip-popup">
-            <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="8,4"/>
-            <Setter Property="BoxShadow" Value="0 4 12 0 #20000000"/>
-        </Style>
-        <Style Selector="TextBlock.tooltip-popup-text">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-        </Style>
-        <Style Selector="Slider:horizontal /template/ RepeatButton">
-            <Setter Property="ClipToBounds" Value="False"/>
-        </Style>
-        <Style Selector="Slider:horizontal /template/ RepeatButton#PART_DecreaseButton /template/ Border#TrackBackground">
-            <Setter Property="CornerRadius" Value="4,0,0,4"/>
-            <Setter Property="Margin" Value="0,0,-10,0"/>
-        </Style>
-        <Style Selector="Slider:horizontal /template/ RepeatButton#PART_IncreaseButton /template/ Border#TrackBackground">
-            <Setter Property="CornerRadius" Value="0,4,4,0"/>
-            <Setter Property="Margin" Value="-10,0,0,0"/>
-        </Style>
-    </Window.Styles>
 </Window>

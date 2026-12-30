@@ -37,7 +37,7 @@ public partial class MainViewModel : ViewModelBase
     private string _draftText = string.Empty;
     private bool _isNavigatingHistory;
     private bool _isLaunchingSpeech;
-    private CancellationTokenSource? _statusCts;
+    private readonly TransientStatusBanner _statusBanner;
 
     public ICommand? CloseAppCommand { get; }
     public ICommand? ShowMainWindowCommand { get; }
@@ -64,16 +64,11 @@ public partial class MainViewModel : ViewModelBase
         IWindowService? windowService,
         HistoryManager? historyManager = null)
     {
+        _statusBanner = new TransientStatusBanner(msg => StatusMessage = msg);
         _historyManager = historyManager;
         if (_historyManager != null)
         {
-            _historyManager.OnHistoryChanged += () =>
-            {
-                if (Dispatcher.UIThread.CheckAccess())
-                    _historyIndex = -1;
-                else
-                    Dispatcher.UIThread.Post(() => _historyIndex = -1);
-            };
+            _historyManager.OnHistoryChanged += () => Interlocked.Exchange(ref _historyIndex, -1);
         }
 
         _speechPipeline = speechPipeline;
@@ -190,37 +185,11 @@ public partial class MainViewModel : ViewModelBase
     }
 
     /* Shows a transient status message for 5 seconds, cancelling any earlier timer cleanly */
-    private void ShowStatus(string message)
-    {
-        _statusCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _statusCts = cts;
-        var token = cts.Token;
+    private void ShowStatus(string message) => _statusBanner.Show(message);
 
-        StatusMessage = message;
-        _ = ClearStatusAfterDelayAsync(cts, token);
-    }
-
-    /* Clears StatusMessage after 5 seconds unless superseded by a newer message */
-    private async Task ClearStatusAfterDelayAsync(CancellationTokenSource cts, CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(5000, token);
-            if (!token.IsCancellationRequested)
-                StatusMessage = null;
-        }
-        catch (OperationCanceledException)
-        {
-            /* Superseded by newer status message */
-        }
-        finally
-        {
-            if (ReferenceEquals(_statusCts, cts))
-                _statusCts = null;
-            cts.Dispose();
-        }
-    }
+    /* Dismisses the active error/status popup immediately */
+    [RelayCommand]
+    private void DismissStatus() => _statusBanner.Clear();
 
     /* Mirrors unified playback state from the speech pipeline (typed speech, hotkeys, and history previews) */
     private void SyncPlaybackState()

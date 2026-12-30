@@ -21,6 +21,7 @@ public class SettingsManager
 {
     private readonly IConfigurationRepository _repo;
     private readonly IPathProvider _pathProvider;
+    private readonly Lock _mutationLock = new();
     
     /* Cache for current settings to avoid multiple reads on consecutive settings changes */
     public AppConfig CurrentAppConfig => _repo.AppConfig;
@@ -40,18 +41,18 @@ public class SettingsManager
     /* Rwetrieves engine configuration */
     public EngineConfig GetEngineConfig(ModelId model) => _repo.GetEngineConfig(model);
     
-    /* Saves global app configs and notifies the UI */
+    /* Saves global app configs and propagates persistence results */
     public Result SaveAppConfig(AppConfig newConfig)
     {
-        _repo.SaveAppConfig(newConfig);
-        return Result.Success();
+        lock (_mutationLock)
+            return _repo.SaveAppConfig(newConfig);
     }
 
-    /* Saves engine specific configs and notifies the UI */
+    /* Saves engine specific configs and propagates persistence results */
     public Result SaveEngineConfig(ModelId model, EngineConfig newConfig)
     {
-        _repo.SaveEngineConfig(model, newConfig);
-        return Result.Success();
+        lock (_mutationLock)
+            return _repo.SaveEngineConfig(model, newConfig);
     }
 
     /* Resolves the directory where TTS model files are stored without side effects */

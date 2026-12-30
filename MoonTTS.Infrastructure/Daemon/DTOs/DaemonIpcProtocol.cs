@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 
 namespace MoonTTS.Infrastructure.Daemon.DTOs;
 
@@ -7,11 +8,28 @@ namespace MoonTTS.Infrastructure.Daemon.DTOs;
 
 public static class DaemonIpcProtocol
 {
-    /* Per user pipe name to prevent multi-user permission collissions on Linux / Windows */
-    public static string PipeName => $"Moon-TTS_Daemon_{Environment.UserName}";
+    /* Per user pipe name to prevent multi-user permission collisions on Linux / Windows */
+    public static string PipeName => $"Moon-TTS_Daemon_{SanitizePipeUserSegment(Environment.UserName)}";
 
     /* Per user pipe name for cross-process CLI pause/stop control during active playback */
-    public static string PlaybackControlPipeName => $"Moon-TTS_Playback_{Environment.UserName}";
+    public static string PlaybackControlPipeName => $"Moon-TTS_Playback_{SanitizePipeUserSegment(Environment.UserName)}";
+
+    /* Restricts username segments in IPC pipe and mutex names to safe ASCII characters */
+    public static string SanitizePipeUserSegment(string? userName)
+    {
+        if (string.IsNullOrWhiteSpace(userName))
+            return "user";
+
+        var sb = new StringBuilder(userName.Length);
+        foreach (char c in userName)
+        {
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+                sb.Append(c);
+        }
+
+        string sanitized = sb.ToString().Trim('.');
+        return string.IsNullOrEmpty(sanitized) ? "user" : sanitized;
+    }
 
     public const string ActionSynthesize = "synthesize";
     public const string ActionKill = "kill";

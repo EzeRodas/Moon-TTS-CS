@@ -3,7 +3,7 @@ using System.IO.Pipes;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Infrastructure.Daemon.DTOs;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
 /* File Structure:
         - Build(IServiceProvider services) : Command
@@ -30,7 +30,7 @@ public static class PauseCommand
                 ".",
                 DaemonIpcProtocol.PlaybackControlPipeName,
                 PipeDirection.Out,
-                PipeOptions.Asynchronous);
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
             await client.ConnectAsync(200, ct);
             await using var writer = new StreamWriter(client);

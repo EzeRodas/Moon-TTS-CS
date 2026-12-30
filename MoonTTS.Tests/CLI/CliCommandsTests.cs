@@ -1,13 +1,18 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using MoonTTS.CLI.commands;
-using MoonTTS.CLI.commands.Daemon;
-using MoonTTS.CLI.commands.Output.Monitor;
+using MoonTTS.CLI.Commands;
+using MoonTTS.CLI.Commands.Daemon;
+using MoonTTS.CLI.Commands.Output;
+using MoonTTS.CLI.Utilities;
 using MoonTTS.Core.Services;
+using MoonTTS.Domain.Audio;
 using MoonTTS.Domain.Common;
+using MoonTTS.Domain.Entities;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Infrastructure.Daemon;
+using MoonTTS.Infrastructure.Daemon.DTOs;
+using MoonTTS.Infrastructure.Tts;
 using MoonTTS.Tests.Fakes;
 using Xunit;
 
@@ -101,7 +106,7 @@ public sealed class CliCommandsTests : IDisposable
     /* Cleans up the isolated temp root directory */
     public void Dispose() => _pathProvider.Dispose();
 
-    /* Verifies EnableMonitorOutputCommand configures the expected command name and description */
+    /* Verifies OutputChannelCommandBuilder.BuildMonitor configures the expected enable subcommand name and description */
     [Fact]
     public void EnableMonitorOutputCommand_Build_ConfiguresExpectedNameAndDescription()
     {
@@ -109,14 +114,15 @@ public sealed class CliCommandsTests : IDisposable
         using ServiceProvider services = BuildServices();
 
         // Act
-        Command command = EnableMonitorOutputCommand.Build(services);
+        Command branch = OutputChannelCommandBuilder.BuildMonitor(services);
+        Command command = branch.Subcommands.First(c => c.Name == "enable");
 
         // Assert
         Assert.Equal("enable", command.Name);
         Assert.Equal("Enables the monitor audio output.", command.Description);
     }
 
-    /* Verifies EnableMonitorOutputCommand enables monitor playback, persists config, and returns exit code 0 */
+    /* Verifies monitor enable sets EnableMonitorPlayback to true, persists config, and returns exit code 0 */
     [Fact]
     public async Task EnableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackTrueAndReturnsZero()
     {
@@ -125,10 +131,10 @@ public sealed class CliCommandsTests : IDisposable
         int appConfigChangedCount = 0;
         _repo.AppConfigChanged += () => appConfigChangedCount++;
         using ServiceProvider services = BuildServices();
-        Command command = EnableMonitorOutputCommand.Build(services);
+        Command command = OutputChannelCommandBuilder.BuildMonitor(services);
 
         // Act
-        (int exitCode, _) = await InvokeAndCaptureOutputAsync(command);
+        (int exitCode, _) = await InvokeAndCaptureOutputAsync(command, "enable");
 
         // Assert
         Assert.Equal(0, exitCode);
@@ -136,16 +142,16 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Equal(1, appConfigChangedCount);
     }
 
-    /* Verifies EnableMonitorOutputCommand outputs a message confirming monitor audio output was enabled */
+    /* Verifies monitor enable outputs a message confirming monitor audio output was enabled */
     [Fact]
     public async Task EnableMonitorOutputCommand_WhenInvoked_OutputsEnabledMessage()
     {
         // Arrange
         using ServiceProvider services = BuildServices();
-        Command command = EnableMonitorOutputCommand.Build(services);
+        Command command = OutputChannelCommandBuilder.BuildMonitor(services);
 
         // Act
-        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command);
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command, "enable");
 
         // Assert
         Assert.Equal(0, exitCode);
@@ -153,7 +159,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.DoesNotContain("disabled", output, StringComparison.OrdinalIgnoreCase);
     }
 
-    /* Verifies DisableMonitorOutputCommand disables monitor playback, persists config, and returns exit code 0 */
+    /* Verifies monitor disable sets EnableMonitorPlayback to false, persists config, and returns exit code 0 */
     [Fact]
     public async Task DisableMonitorOutputCommand_WhenInvoked_SetsEnableMonitorPlaybackFalseAndReturnsZero()
     {
@@ -162,10 +168,10 @@ public sealed class CliCommandsTests : IDisposable
         int appConfigChangedCount = 0;
         _repo.AppConfigChanged += () => appConfigChangedCount++;
         using ServiceProvider services = BuildServices();
-        Command command = DisableMonitorOutputCommand.Build(services);
+        Command command = OutputChannelCommandBuilder.BuildMonitor(services);
 
         // Act
-        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command);
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command, "disable");
 
         // Assert
         Assert.Equal(0, exitCode);
@@ -174,7 +180,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("disabled", output, StringComparison.OrdinalIgnoreCase);
     }
 
-    /* Verifies DisableMonitorOutputCommand describes disabling the monitor audio output */
+    /* Verifies monitor disable describes disabling the monitor audio output */
     [Fact]
     public void DisableMonitorOutputCommand_Description_DescribesDisablingMonitorOutput()
     {
@@ -182,11 +188,34 @@ public sealed class CliCommandsTests : IDisposable
         using ServiceProvider services = BuildServices();
 
         // Act
-        Command command = DisableMonitorOutputCommand.Build(services);
+        Command branch = OutputChannelCommandBuilder.BuildMonitor(services);
+        Command command = branch.Subcommands.First(c => c.Name == "disable");
 
         // Assert
         Assert.NotNull(command.Description);
         Assert.Contains("Disables", command.Description, StringComparison.Ordinal);
+    }
+
+    /* Verifies OutputChannelCommandBuilder.BuildMain toggles primary playback and sets volume */
+    [Fact]
+    public async Task OutputChannelCommandBuilder_BuildMain_TogglesPlaybackAndUpdatesVolume()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+        Command branch = OutputChannelCommandBuilder.BuildMain(services);
+
+        // Act
+        (int disableCode, _) = await InvokeAndCaptureOutputAsync(branch, "disable");
+        (int enableCode, _) = await InvokeAndCaptureOutputAsync(branch, "enable");
+        (int volCode, string volOut) = await InvokeAndCaptureOutputAsync(branch, "vol", "65");
+
+        // Assert
+        Assert.Equal(0, disableCode);
+        Assert.Equal(0, enableCode);
+        Assert.Equal(0, volCode);
+        Assert.True(_repo.AppConfig.EnablePrimaryPlayback);
+        Assert.Equal(65, _repo.AppConfig.PrimaryVolume);
+        Assert.Contains("65%", volOut, StringComparison.Ordinal);
     }
 
     /* Verifies SetModelCommand configures the expected command name, description, and model argument */
@@ -247,7 +276,7 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
     }
 
-    /* Verifies SetModelCommand switches the active model and returns exit code 0 when the model is downloaded */
+    /* Verifies SetModelCommand persists the active model directly to config without spawning an engine worker */
     [Fact]
     public async Task SetModelCommand_WithDownloadedModel_SwitchesModelAndReturnsZero()
     {
@@ -263,11 +292,12 @@ public sealed class CliCommandsTests : IDisposable
 
         // Assert
         Assert.Equal(0, exitCode);
-        Assert.Equal(model.Id, _engineProvider.CurrentModel);
+        Assert.Equal(model.Id, _repo.AppConfig.ActiveModel);
+        Assert.Equal(ModelId.Unselected, _engineProvider.CurrentModel);
         Assert.Contains("kokoro/voice-a", output, StringComparison.Ordinal);
     }
 
-    /* Verifies SetModelCommand returns exit code 1 when the engine provider fails to switch models */
+    /* Verifies SetModelCommand returns exit code 1 when persisting settings fails */
     [Fact]
     public async Task SetModelCommand_WhenSwitchFails_ReturnsOne()
     {
@@ -275,7 +305,16 @@ public sealed class CliCommandsTests : IDisposable
         ModelMetadata model = CreateModel("kokoro", "voice-a", fileNames: "a.bin");
         _registry.Models.Add(model);
         CreateModelFile(model.Id, "a.bin");
-        using ServiceProvider services = BuildServices(new FailingSwitchTtsEngineProvider());
+        var failingRepo = new FailingSaveConfigurationRepository(_repo.AppConfig.CustomModelsDirectory!);
+        var services = new ServiceCollection()
+            .AddSingleton<IConfigurationRepository>(failingRepo)
+            .AddSingleton<IPathProvider>(_pathProvider)
+            .AddSingleton(new SettingsManager(failingRepo, _pathProvider))
+            .AddSingleton<IModelRegistry>(_registry)
+            .AddSingleton<IModelDownloader>(_downloader)
+            .AddSingleton(sp => new DownloadManager(_registry, _downloader, sp.GetRequiredService<SettingsManager>()))
+            .BuildServiceProvider();
+        using var _ = services;
         Command command = SetModelCommand.Build(services);
 
         // Act
@@ -283,7 +322,7 @@ public sealed class CliCommandsTests : IDisposable
 
         // Assert
         Assert.Equal(1, exitCode);
-        Assert.Contains("Engine initialization failed.", output, StringComparison.Ordinal);
+        Assert.Contains("Disk full.", output, StringComparison.Ordinal);
     }
 
     /* Verifies DeleteModelCommand configures the expected command name, descriptions, argument, and skip option */
@@ -685,7 +724,7 @@ public sealed class CliCommandsTests : IDisposable
 
             // Assert
             Assert.Equal(0, exitCode);
-            Assert.Contains("Downloading kokoro/voice-a [", output, StringComparison.Ordinal);
+            Assert.Contains("Downloading kokoro/voice-a", output, StringComparison.Ordinal);
             Assert.Contains(" 50%", output, StringComparison.Ordinal);
             Assert.DoesNotContain("100%", output, StringComparison.Ordinal);
         }
@@ -840,6 +879,139 @@ public sealed class CliCommandsTests : IDisposable
         Assert.Contains("daemon", command.Description, StringComparison.OrdinalIgnoreCase);
     }
 
+    /* Verifies DaemonStatusCommand exits with code 1 when the daemon is not running */
+    [Fact]
+    public async Task DaemonStatusCommand_WhenStopped_ReturnsOne()
+    {
+        // Arrange
+        using ServiceProvider services = BuildServices();
+        Command command = DaemonStatusCommand.Build(services);
+
+        // Act
+        (int exitCode, string output) = await InvokeAndCaptureOutputAsync(command);
+
+        // Assert
+        Assert.Equal(1, exitCode);
+        Assert.Contains("STOPPED", output, StringComparison.Ordinal);
+    }
+
+    /* Verifies ListVoicesCommand and SetVoiceCommand use cached voices.json without spawning a worker */
+    [Fact]
+    public async Task VoiceCommands_WithCachedVoicesJson_DoNotSpawnEngineWorker()
+    {
+        // Arrange
+        string engineDir = Path.Combine(_pathProvider.RootDirectory, "engines", "kokoro");
+        Directory.CreateDirectory(engineDir);
+        var modelId = new ModelId("kokoro", "v1");
+        var model = CreateModel("kokoro", "v1", fileNames: "model.onnx");
+        var descriptor = new EngineDescriptor("kokoro", "Kokoro", engineDir, "worker", new[] { model });
+        _registry.Engines.Add(descriptor);
+        _registry.Models.Add(model);
+        _repo.AppConfig.ActiveModel = modelId;
+
+        var voiceStore = new EngineVoiceStore();
+        Assert.True(voiceStore.SaveVoices(descriptor, "v1", new[]
+        {
+            new VoiceInfo("af_heart", "Heart", "en-US"),
+            new VoiceInfo("bm_george", "George", "en-GB")
+        }).IsSuccess);
+
+        using ServiceProvider services = BuildServices(new FailingSwitchTtsEngineProvider());
+        Command listCmd = ListVoicesCommand.Build(services);
+        Command setCmd = SetVoiceCommand.Build(services);
+
+        // Act
+        (int setCode, string setOut) = await InvokeAndCaptureOutputAsync(setCmd, "bm_george");
+        (int listCode, string listOut) = await InvokeAndCaptureOutputAsync(listCmd);
+
+        // Assert
+        Assert.Equal(0, setCode);
+        Assert.Contains("bm_george", setOut, StringComparison.Ordinal);
+        Assert.Equal("bm_george", _repo.GetEngineConfig(modelId).VoiceId);
+        Assert.Equal(0, listCode);
+        Assert.Contains("bm_george", listOut, StringComparison.Ordinal);
+        Assert.Contains("ACTIVE", listOut, StringComparison.Ordinal);
+    }
+
+    /* Verifies PlayCommand reads redirected stdin when text argument is omitted and passes EnablePlayback=false for -o when outputs are disabled */
+    [Fact]
+    public async Task PlayCommand_WithRedirectedStdinAndDisabledOutputs_ExportsWav()
+    {
+        // Arrange
+        _repo.AppConfig.EnablePrimaryPlayback = false;
+        _repo.AppConfig.EnableMonitorPlayback = false;
+        using ServiceProvider services = BuildServices();
+        Command command = PlayCommand.Build(services);
+
+        // Act
+        string exportPath = Path.Combine(_pathProvider.RootDirectory, "out.wav");
+        (int exitCode, _) = await InvokeWithInputAsync(command, "Piped hello", "-", "-o", exportPath);
+
+        // Assert
+        Assert.Equal(0, exitCode);
+        Assert.Equal("Piped hello", _pipeline.LastSpeakText);
+        Assert.NotNull(_pipeline.LastSpeakOptions);
+        Assert.False(_pipeline.LastSpeakOptions.EnablePlayback);
+        Assert.Equal(exportPath, _pipeline.LastSpeakOptions.ExportPath);
+    }
+
+    /* Verifies Terminal.Error routes errors strictly to stderr and respects redirected stdout for untruncated tables */
+    [Fact]
+    public void Terminal_ErrorWritesToStderr_AndRedirectedTableDoesNotTruncateLongId()
+    {
+        // Arrange
+        string longId = "alsa_output.usb-VeryLongDeviceIdentifierForPipedConsumers_001-analog-stereo";
+        TextWriter originalOut = Console.Out;
+        TextWriter originalErr = Console.Error;
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        Console.SetOut(outWriter);
+        Console.SetError(errWriter);
+        try
+        {
+            // Act
+            Terminal.Error("boom error");
+            Terminal.Table("Devices", ["Name", "Device ID"], [["Speaker", longId]]);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalErr);
+        }
+
+        // Assert
+        Assert.Contains("boom error", errWriter.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("boom error", outWriter.ToString(), StringComparison.Ordinal);
+        Assert.Contains(longId, outWriter.ToString(), StringComparison.Ordinal);
+    }
+
+    /* Verifies DaemonServer surfaces SetEngineAsync failures in its IPC response instead of continuing silently */
+    [Fact]
+    public async Task DaemonServer_WhenEngineSwitchFails_WritesFailureResponse()
+    {
+        // Arrange
+        _repo.AppConfig.ActiveModel = new ModelId("kokoro", "v1");
+        var server = new DaemonServer(
+            new FailingSwitchTtsEngineProvider(),
+            new DictionaryManager(_repo),
+            _settingsManager,
+            _pathProvider);
+        using var stream = new MemoryStream();
+        var request = new DaemonRequest { Action = DaemonIpcProtocol.ActionSynthesize, Text = "Hello" };
+
+        // Act
+        await server.HandleSynthesizeAsync(stream, request, CancellationToken.None);
+        stream.Position = 0;
+        var (opcode, payload) = await DaemonIpcProtocol.ReadFrameAsync(stream);
+        var response = System.Text.Json.JsonSerializer.Deserialize(payload, MoonTTS.Infrastructure.Persistence.AppJsonContext.Default.DaemonResponse);
+
+        // Assert
+        Assert.Equal(DaemonOpcode.Response, opcode);
+        Assert.NotNull(response);
+        Assert.False(response.Success);
+        Assert.Equal("Engine initialization failed.", response.ErrorMessage);
+    }
+
     /* Builds an isolated DI container for CLI command tests */
     private ServiceProvider BuildServices(ITtsEngineProvider? engineProviderOverride = null)
     {
@@ -848,6 +1020,7 @@ public sealed class CliCommandsTests : IDisposable
         services.AddSingleton<IPathProvider>(_pathProvider);
         services.AddSingleton(_settingsManager);
         services.AddSingleton<IModelRegistry>(_registry);
+        services.AddSingleton<EngineVoiceStore>();
         services.AddSingleton<IModelDownloader>(_downloader);
         services.AddSingleton(_downloadManager);
         services.AddSingleton(engineProviderOverride ?? _engineProvider);
@@ -857,12 +1030,14 @@ public sealed class CliCommandsTests : IDisposable
         return services.BuildServiceProvider();
     }
 
-    /* Executes a System.CommandLine command while capturing Console.Out and restoring it unconditionally */
+    /* Executes a System.CommandLine command while capturing Console.Out and Console.Error and restoring both */
     private static async Task<(int ExitCode, string Output)> InvokeAndCaptureOutputAsync(Command command, params string[] args)
     {
         TextWriter originalOut = Console.Out;
+        TextWriter originalErr = Console.Error;
         using var writer = new StringWriter();
         Console.SetOut(writer);
+        Console.SetError(writer);
         try
         {
             int exitCode = await command.Parse(args).InvokeAsync();
@@ -871,6 +1046,7 @@ public sealed class CliCommandsTests : IDisposable
         finally
         {
             Console.SetOut(originalOut);
+            Console.SetError(originalErr);
         }
     }
 
@@ -987,5 +1163,40 @@ public sealed class CliCommandsTests : IDisposable
 
         /* Executes the callback synchronously on the calling thread */
         public override void Send(SendOrPostCallback d, object? state) => d(state);
+    }
+
+    /* Minimal IConfigurationRepository stub returning failure from SaveAppConfig */
+    private sealed class FailingSaveConfigurationRepository : IConfigurationRepository
+    {
+        private readonly Dictionary<ModelId, EngineConfig> _engines = new();
+
+        /* Initializes repository with a custom models directory */
+        public FailingSaveConfigurationRepository(string modelsDir)
+        {
+            AppConfig = new AppConfig { CustomModelsDirectory = modelsDir };
+        }
+
+        public AppConfig AppConfig { get; }
+        public IReadOnlyList<DictionaryEntry> DictionaryEntries { get; } = Array.Empty<DictionaryEntry>();
+        public ProfileDataStore ProfileData { get; } = new();
+        public IReadOnlyList<HotkeyEntry> Hotkeys { get; } = Array.Empty<HotkeyEntry>();
+        public IReadOnlyList<HistoryEntry> HistoryEntries { get; } = Array.Empty<HistoryEntry>();
+
+        public event Action? AppConfigChanged { add { } remove { } }
+        public event Action? EngineConfigChanged { add { } remove { } }
+        public event Action? DictionaryChanged { add { } remove { } }
+        public event Action? ProfilesChanged { add { } remove { } }
+        public event Action? HotkeysChanged { add { } remove { } }
+        public event Action? HistoryChanged { add { } remove { } }
+
+        public void LoadAll() { }
+        public Result SaveAppConfig(AppConfig config) => Result.Failure("Disk full.");
+        public EngineConfig GetEngineConfig(ModelId model) => _engines.TryGetValue(model, out var c) ? c.Clone() : new EngineConfig();
+        public Result SaveEngineConfig(ModelId model, EngineConfig config) { _engines[model] = config.Clone(); return Result.Success(); }
+        public Result SaveDictionary(IReadOnlyList<DictionaryEntry> entries) => Result.Success();
+        public Result SaveProfileData(ProfileDataStore profile) => Result.Success();
+        public Result SetActiveProfile(string profileName) => Result.Success();
+        public Result SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) => Result.Success();
+        public Result SaveHistory(IReadOnlyList<HistoryEntry> entries) => Result.Success();
     }
 }

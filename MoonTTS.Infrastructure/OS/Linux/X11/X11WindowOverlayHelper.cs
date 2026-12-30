@@ -20,7 +20,6 @@ namespace MoonTTS.Infrastructure.OS.Linux.X11;
         - SendStateMessage(ulong window, bool add, ulong stateAtom) : void
         - SendActiveWindowRequest(ulong window) : void
         - SendRootClientMessage(ClientMessageEvent message) : void
-        - IgnoreX11Error(nint display, ref XErrorEvent errorEvent) : int
         - Dispose() : void
         - LibX11Overlay
 */
@@ -30,12 +29,8 @@ namespace MoonTTS.Infrastructure.OS.Linux.X11;
    that application in its active fullscreen layer (and the panel / taskbar hidden) while the HUD takes keyboard focus.
    Also publishes GAMESCOPE_EXTERNAL_OVERLAY so Gamescope / SteamOS composites the HUD over fullscreen games natively.
    Only standard EWMH / ICCCM window hints are used; nothing is injected into or read from other processes. */
-public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
+public sealed partial class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
 {
-    /* Static reference keeps the error callback alive across the process lifetime for Native AOT */
-    private static readonly LibX11Overlay.XErrorHandlerDelegate GuardedErrorHandler = IgnoreX11Error;
-    private static int s_errorHandlerInstalled;
-
     private readonly Lock _lock = new();
     private IntPtr _display;
     private ulong _rootWindow;
@@ -63,8 +58,7 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
     /* Opens a dedicated connection to the X server and interns reusable EWMH/Gamescope atoms once */
     public X11WindowOverlayHelper()
     {
-        if (Interlocked.Exchange(ref s_errorHandlerInstalled, 1) == 0)
-            LibX11Overlay.XSetErrorHandler(GuardedErrorHandler);
+        X11ErrorHandler.EnsureInstalled();
 
         _display = LibX11Overlay.XOpenDisplay(null);
         if (_display != IntPtr.Zero)
@@ -357,9 +351,6 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
         LibX11Overlay.XFlush(_display);
     }
 
-    /* Ignores non-fatal X11 errors (e.g. BadWindow for a window that just closed) */
-    private static int IgnoreX11Error(IntPtr display, ref LibX11Overlay.XErrorEvent errorEvent) => 0;
-
     /* Closes the connection to the X server */
     public void Dispose()
     {
@@ -374,7 +365,7 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
     }
 
     /* Native Xlib entry points used by the overlay helper */
-    private static class LibX11Overlay
+    private static partial class LibX11Overlay
     {
         private const string LibName = "libX11.so.6";
 
@@ -389,29 +380,29 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
         public const ulong XA_WINDOW = 33;
         public const ulong XA_WM_TRANSIENT_FOR = 68;
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        public delegate int XErrorHandlerDelegate(IntPtr display, ref XErrorEvent errorEvent);
+        [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial IntPtr XOpenDisplay(string? displayName);
 
-        [DllImport(LibName)]
-        public static extern IntPtr XOpenDisplay(string? displayName);
+        [LibraryImport(LibName)]
+        public static partial int XCloseDisplay(IntPtr display);
 
-        [DllImport(LibName)]
-        public static extern int XCloseDisplay(IntPtr display);
+        [LibraryImport(LibName)]
+        public static partial ulong XDefaultRootWindow(IntPtr display);
 
-        [DllImport(LibName)]
-        public static extern ulong XDefaultRootWindow(IntPtr display);
+        [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial ulong XInternAtom(
+            IntPtr display,
+            string atomName,
+            [MarshalAs(UnmanagedType.Bool)] bool onlyIfExists);
 
-        [DllImport(LibName)]
-        public static extern ulong XInternAtom(IntPtr display, string atomName, bool onlyIfExists);
-
-        [DllImport(LibName)]
-        public static extern int XGetWindowProperty(
+        [LibraryImport(LibName)]
+        public static partial int XGetWindowProperty(
             IntPtr display,
             ulong window,
             ulong property,
             long longOffset,
             long longLength,
-            bool delete,
+            [MarshalAs(UnmanagedType.Bool)] bool delete,
             ulong requestedType,
             out ulong actualType,
             out int actualFormat,
@@ -419,8 +410,8 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
             out ulong bytesAfter,
             out IntPtr data);
 
-        [DllImport(LibName)]
-        public static extern unsafe int XChangeProperty(
+        [LibraryImport(LibName)]
+        public static unsafe partial int XChangeProperty(
             IntPtr display,
             ulong window,
             ulong property,
@@ -430,49 +421,34 @@ public sealed class X11WindowOverlayHelper : IWindowOverlayHelper, IDisposable
             void* data,
             int nelements);
 
-        [DllImport(LibName)]
-        public static extern int XFree(IntPtr data);
+        [LibraryImport(LibName)]
+        public static partial int XFree(IntPtr data);
 
-        [DllImport(LibName)]
-        public static extern int XSetTransientForHint(IntPtr display, ulong window, ulong propertyWindow);
+        [LibraryImport(LibName)]
+        public static partial int XSetTransientForHint(IntPtr display, ulong window, ulong propertyWindow);
 
-        [DllImport(LibName)]
-        public static extern int XDeleteProperty(IntPtr display, ulong window, ulong property);
+        [LibraryImport(LibName)]
+        public static partial int XDeleteProperty(IntPtr display, ulong window, ulong property);
 
-        [DllImport(LibName)]
-        public static extern int XRaiseWindow(IntPtr display, ulong window);
+        [LibraryImport(LibName)]
+        public static partial int XRaiseWindow(IntPtr display, ulong window);
 
-        [DllImport(LibName)]
-        public static extern int XSetInputFocus(IntPtr display, ulong focus, int revertTo, ulong time);
+        [LibraryImport(LibName)]
+        public static partial int XSetInputFocus(IntPtr display, ulong focus, int revertTo, ulong time);
 
-        [DllImport(LibName)]
-        public static extern int XSendEvent(
+        [LibraryImport(LibName)]
+        public static partial int XSendEvent(
             IntPtr display,
             ulong window,
-            bool propagate,
+            [MarshalAs(UnmanagedType.Bool)] bool propagate,
             long eventMask,
             ref ClientMessageEvent message);
 
-        [DllImport(LibName)]
-        public static extern int XFlush(IntPtr display);
+        [LibraryImport(LibName)]
+        public static partial int XFlush(IntPtr display);
 
-        [DllImport(LibName)]
-        public static extern int XSync(IntPtr display, bool discard);
-
-        [DllImport(LibName)]
-        public static extern IntPtr XSetErrorHandler(XErrorHandlerDelegate handler);
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct XErrorEvent
-        {
-            public int type;
-            public IntPtr display;
-            public ulong resourceid;
-            public ulong serial;
-            public byte error_code;
-            public byte request_code;
-            public byte minor_code;
-        }
+        [LibraryImport(LibName)]
+        public static partial int XSync(IntPtr display, [MarshalAs(UnmanagedType.Bool)] bool discard);
 
         /* Memory mapping of the C struct "XClientMessageEvent" from "/usr/include/X11/Xlib.h", padded to the
            192 bytes of the XEvent union so it can be passed to XSendEvent directly */

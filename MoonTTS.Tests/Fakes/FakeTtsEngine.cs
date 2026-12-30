@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using MoonTTS.Domain.Audio;
-using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 
@@ -13,7 +12,6 @@ namespace MoonTTS.Tests.Fakes;
             - SynthesizedTexts, ObservedVoices, ObservedSpeeds, DisposeCount, IsDisposed
             - OnSynthesizeStreamAsync
             - SynthesizeStreamAsync(...) : IAsyncEnumerable<ReadOnlyMemory<byte>>
-            - SynthesizeAsync(...) : Task<Result<byte[]>>
             - ListVoices() : IReadOnlyList<VoiceInfo>
             - Dispose() : void
 */
@@ -78,10 +76,6 @@ public sealed class FakeTtsEngine : ITtsEngine
         cancellationToken.ThrowIfCancellationRequested();
         yield return new byte[] { 1, 2, 3, 4 };
     }
-
-    /* Returns the default chunk as a one-shot byte array */
-    public Task<Result<byte[]>> SynthesizeAsync(string text, float? speedOverride = default, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Result<byte[]>.Success(new byte[] { 1, 2, 3, 4 }));
 
     /* Returns the configured voices */
     public IReadOnlyList<VoiceInfo> ListVoices() => Voices;

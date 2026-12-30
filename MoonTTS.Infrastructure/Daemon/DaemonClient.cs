@@ -33,7 +33,8 @@ public class DaemonClient
             await using var client = new NamedPipeClientStream(
                 ".",
                 DaemonIpcProtocol.PipeName,
-                PipeDirection.InOut);
+                PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var cts = new CancellationTokenSource(timeoutMs);
             await client.ConnectAsync(cts.Token);
             return true;
@@ -48,28 +49,37 @@ public class DaemonClient
     {
         if (await IsRunningAsync()) return Result.Success();
         
-        /* Auto spawn daemon in the background */
+        /* Auto spawn daemon in the background using ArgumentList to avoid shell quoting bugs */
         string exePath = Environment.ProcessPath ?? "mtts";
-        string args = "daemon run";
-        
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = exePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
         /* If running uncompiled from "dotnet" command */
         if (Path.GetFileNameWithoutExtension(exePath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
             string dllPath = Path.Combine(AppContext.BaseDirectory, "mtts.dll");
-            args = $"\"{dllPath}\" daemon run";
+            startInfo.ArgumentList.Add(dllPath);
         }
-        
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = exePath,
-            Arguments = args,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+
+        startInfo.ArgumentList.Add("daemon");
+        startInfo.ArgumentList.Add("run");
 
         try
         {
-            Process.Start(startInfo);
+            using var proc = Process.Start(startInfo);
+            if (proc != null)
+            {
+                try { proc.StandardInput.Close(); } catch { }
+                try { proc.StandardOutput.Close(); } catch { }
+                try { proc.StandardError.Close(); } catch { }
+            }
         }
         catch (Exception ex)
         {
@@ -94,7 +104,11 @@ public class DaemonClient
         NamedPipeClientStream? client = null;
         try
         {
-            client = new NamedPipeClientStream(".", DaemonIpcProtocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            client = new NamedPipeClientStream(
+                ".",
+                DaemonIpcProtocol.PipeName,
+                PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await client.ConnectAsync(2000, ct).ConfigureAwait(false);
 
             var request = new DaemonRequest
@@ -256,7 +270,7 @@ public class DaemonClient
                 ".", 
                 DaemonIpcProtocol.PipeName, 
                 PipeDirection.InOut, 
-                PipeOptions.Asynchronous);
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await client.ConnectAsync(2000, ct).ConfigureAwait(false);
 
             byte[] requestBytes = JsonSerializer.SerializeToUtf8Bytes(request, AppJsonContext.Default.DaemonRequest);

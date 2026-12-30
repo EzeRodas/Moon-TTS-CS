@@ -1,3 +1,4 @@
+using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
@@ -9,14 +10,14 @@ namespace MoonTTS.Tests.Fakes;
             - AppConfig, DictionaryEntries, ProfileData, Hotkeys, HistoryEntries
             - LoadAllCount, SaveHistoryCount, SaveHotkeysCount, SaveProfileDataCount, SaveDictionaryCount
             - LoadAll() : void
-            - SaveAppConfig(AppConfig config) : void
+            - SaveAppConfig(AppConfig config) : Result
             - GetEngineConfig(ModelId model) : EngineConfig
-            - SaveEngineConfig(ModelId model, EngineConfig config) : void
-            - SaveDictionary(IReadOnlyList<DictionaryEntry> entries) : void
-            - SaveProfileData(ProfileDataStore profile) : void
-            - SetActiveProfile(string profileName) : void
-            - SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) : void
-            - SaveHistory(IReadOnlyList<HistoryEntry> entries) : void
+            - SaveEngineConfig(ModelId model, EngineConfig config) : Result
+            - SaveDictionary(IReadOnlyList<DictionaryEntry> entries) : Result
+            - SaveProfileData(ProfileDataStore profile) : Result
+            - SetActiveProfile(string profileName) : Result
+            - SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) : Result
+            - SaveHistory(IReadOnlyList<HistoryEntry> entries) : Result
 */
 
 /* In-memory IConfigurationRepository fake that raises change events exactly like the JSON repository does */
@@ -69,13 +70,14 @@ public sealed class InMemoryConfigurationRepository : IConfigurationRepository
     public void LoadAll() => LoadAllCount++;
 
     /* Replaces the app config and notifies listeners */
-    public void SaveAppConfig(AppConfig config)
+    public Result SaveAppConfig(AppConfig config)
     {
-        AppConfig = config;
+        AppConfig = config.Clone();
         AppConfigChanged?.Invoke();
+        return Result.Success();
     }
 
-    /* Returns the stored per-model config or a fresh default */
+    /* Returns a copy of the stored per-model config or a fresh default */
     public EngineConfig GetEngineConfig(ModelId model)
     {
         if (!_engineConfigs.TryGetValue(model, out var config))
@@ -83,53 +85,59 @@ public sealed class InMemoryConfigurationRepository : IConfigurationRepository
             config = new EngineConfig();
             _engineConfigs[model] = config;
         }
-        return config;
+        return config.Clone();
     }
 
-    /* Stores the per-model config and notifies listeners */
-    public void SaveEngineConfig(ModelId model, EngineConfig config)
+    /* Stores a copy of the per-model config and notifies listeners */
+    public Result SaveEngineConfig(ModelId model, EngineConfig config)
     {
-        _engineConfigs[model] = config;
+        _engineConfigs[model] = config.Clone();
         EngineConfigChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Stores a copy of the dictionary entries and notifies listeners */
-    public void SaveDictionary(IReadOnlyList<DictionaryEntry> entries)
+    public Result SaveDictionary(IReadOnlyList<DictionaryEntry> entries)
     {
         SaveDictionaryCount++;
         DictionaryEntries = entries.ToList();
         DictionaryChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Stores the profile store and notifies listeners */
-    public void SaveProfileData(ProfileDataStore profile)
+    public Result SaveProfileData(ProfileDataStore profile)
     {
         SaveProfileDataCount++;
         ProfileData = profile;
         ProfilesChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Switches the active profile name and notifies profile and hotkey listeners */
-    public void SetActiveProfile(string profileName)
+    public Result SetActiveProfile(string profileName)
     {
         ProfileData.ActiveProfileName = profileName;
         ProfilesChanged?.Invoke();
         HotkeysChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Stores a copy of the hotkey entries and notifies listeners */
-    public void SaveHotkeys(IReadOnlyList<HotkeyEntry> entries)
+    public Result SaveHotkeys(IReadOnlyList<HotkeyEntry> entries)
     {
         SaveHotkeysCount++;
         Hotkeys = entries.ToList();
         HotkeysChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Stores a copy of the history entries and notifies listeners */
-    public void SaveHistory(IReadOnlyList<HistoryEntry> entries)
+    public Result SaveHistory(IReadOnlyList<HistoryEntry> entries)
     {
         SaveHistoryCount++;
         HistoryEntries = entries.ToList();
         HistoryChanged?.Invoke();
+        return Result.Success();
     }
 }

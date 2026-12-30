@@ -7,6 +7,7 @@ namespace MoonTTS.Engine.Protocol;
 
 /* File Structure:
         - WriteFrameAsync(Stream stream, EngineOpcode opcode, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken) : ValueTask
+        - WriteHeader(Span<byte> header, EngineOpcode opcode, int payloadLength) : void
         - WriteJsonFrameAsync<T>(Stream stream, EngineOpcode opcode, T message, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken) : ValueTask
         - ReadFrameAsync(Stream stream, CancellationToken cancellationToken) : ValueTask<EngineFrame?>
         - ReadJson<T>(EngineFrame frame, JsonTypeInfo<T> typeInfo) : T
@@ -19,6 +20,9 @@ public static class EngineIpcProtocol
     public const byte MagicFirst = 0x4D;  /* 'M' */
     public const byte MagicSecond = 0x54; /* 'T' */
     public const int HeaderSize = 8;
+
+    /* Frames up to 64 KiB are coalesced into one pooled buffer so header and payload issue a single WriteAsync */
+    private const int CoalesceWriteThreshold = 65536;
 
     /* Safety boundary, 32mb max to prevent corrupted streams from allocating unbounded memory */
     public const int MaxPayloadSize = 32 * 1024 * 1024;
@@ -33,15 +37,31 @@ public static class EngineIpcProtocol
         if (payload.Length > MaxPayloadSize)
             throw new InvalidOperationException($"Engine IPC payload too large: {payload.Length} bytes.");
 
+        if (payload.Length <= CoalesceWriteThreshold)
+        {
+            int totalLength = HeaderSize + payload.Length;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(totalLength);
+            try
+            {
+                WriteHeader(buffer.AsSpan(0, HeaderSize), opcode, payload.Length);
+                if (!payload.IsEmpty)
+                    payload.Span.CopyTo(buffer.AsSpan(HeaderSize));
+
+                await stream.WriteAsync(buffer.AsMemory(0, totalLength), cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         byte[] header = ArrayPool<byte>.Shared.Rent(HeaderSize);
         try
         {
-            header[0] = MagicFirst;
-            header[1] = MagicSecond;
-            header[2] = (byte)opcode;
-            header[3] = 0;
-            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4, 4), (uint)payload.Length);
-
+            WriteHeader(header.AsSpan(0, HeaderSize), opcode, payload.Length);
             await stream.WriteAsync(header.AsMemory(0, HeaderSize), cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -49,10 +69,18 @@ public static class EngineIpcProtocol
             ArrayPool<byte>.Shared.Return(header);
         }
 
-        if (!payload.IsEmpty)
-            await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /* Encodes the 8-byte Engine IPC header into the destination span */
+    private static void WriteHeader(Span<byte> header, EngineOpcode opcode, int payloadLength)
+    {
+        header[0] = MagicFirst;
+        header[1] = MagicSecond;
+        header[2] = (byte)opcode;
+        header[3] = 0;
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(4, 4), (uint)payloadLength);
     }
 
     /* Serializes a control message with source-generated metadata and writes it as one frame */

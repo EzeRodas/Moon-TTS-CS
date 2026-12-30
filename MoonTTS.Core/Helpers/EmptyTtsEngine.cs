@@ -6,7 +6,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using MoonTTS.Domain.Audio;
-using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
 
@@ -29,15 +28,6 @@ public class EmptyTtsEngine : ITtsEngine
     {
         await Task.CompletedTask;
         yield break;
-    }
-
-    /* Returns a failure result notifying the caller that no engine is selected */
-    public Task<Result<byte[]>> SynthesizeAsync(
-        string text,
-        float? speedOverride = default,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.FromResult(Result<byte[]>.Failure("No TTS engine is selected. Please select a model before synthesizing."));
     }
 
     /* Disposes resources (no-op for empty engine) */

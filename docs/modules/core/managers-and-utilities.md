@@ -20,7 +20,8 @@ This slice covers the six stateful application service managers and four core fi
 - **Hotkey profile lifecycle** (`ProfileManager`): CRUD, active-profile tracking, sanitized unique folder naming, case-only two-step folder renames, and guaranteed `Default` profile fallback.
 - **Configuration facade & model directory resolution** (`SettingsManager`): unified `SettingsChanged` forwarding, `AppConfig`/`EngineConfig` pass-throughs, and custom-or-default model directory lookup.
 - **Cross-platform path resolution** (`PlatformPathProvider`, `PathResolver`) and **folder name sanitization** (`PathSanitizer`).
-- **Rotating diagnostic logging** (`AppLogger`): zero-dependency, AOT-safe file logging to `<ConfigDir>/logs/moontts.log`.
+- **Rotating diagnostic logging** (`AppLogger`): zero-dependency, AOT-safe buffered background-channel file logging to `<ConfigDir>/logs/moontts.log`.
+- **Shared atomic file writer** (`AtomicFileWriter`): PID/GUID-scoped `.tmp` write, `Flush(true)`, and atomic `File.Move(..., overwrite: true)`.
 
 ### Does NOT Own
 
@@ -42,7 +43,8 @@ This slice covers the six stateful application service managers and four core fi
 | [`HotkeyManager.cs`](../../../MoonTTS.Core/Services/HotkeyManager.cs) | Class | Phrase hotkey bindings & toggle shortcut manager | `OnHotkeysChanged`, `OnToggleHotkeyChanged`, `GetHotkeys()`, `GetToggleHotkey()`, `AssignToggleHotkey(hotkey)`, `LoadToggleHotkey()`, `AssignHotkeyAsync(hotkey, text)`, `PlayHotkeyAsync(entryId, cancellationToken)`, `PlayHotkeyByStringAsync(hotkeyString)`, `DeleteHotkey(entryId)` |
 | [`ProfileManager.cs`](../../../MoonTTS.Core/Services/ProfileManager.cs) | Class | Soundboard profile CRUD & `Default` fallback | `DefaultProfileName = "Default"`, `ActiveProfileChanged`, `ProfilesListChanged`, `ProfileDeleted`, `GetProfiles()`, `GetActiveProfile()`, `CreateProfile(name)`, `SetActiveProfile(name)`, `RenameProfile(oldName, newName)`, `DeleteProfile(name)` |
 | [`SettingsManager.cs`](../../../MoonTTS.Core/Services/SettingsManager.cs) | Class | Facade over `IConfigurationRepository` & model dirs | `CurrentAppConfig`, `SettingsChanged`, `GetEngineConfig(model)`, `SaveAppConfig(newConfig)`, `SaveEngineConfig(model, newConfig)`, `TryGetModelsDirectory()`, `GetModelsDirectory()`, `GetModelDirectory(model)`, `ReloadAppConfig()` |
-| [`AppLogger.cs`](../../../MoonTTS.Core/Utilities/AppLogger.cs) | Static class | Zero-dependency rotating file logger | `LogDirectory`, `Info(source, message)`, `Warning(source, message)`, `Error(source, message, ex)` |
+| [`AppLogger.cs`](../../../MoonTTS.Core/Utilities/AppLogger.cs) | Static class | Zero-dependency buffered rotating file logger | `LogDirectory`, `Info(source, message)`, `Warning(source, message)`, `Error(source, message, ex)` |
+| [`AtomicFileWriter.cs`](../../../MoonTTS.Core/Utilities/AtomicFileWriter.cs) | Static class | Shared atomic `.tmp` + `File.Move` helper | `WriteAtomic(...)`, `WriteAtomicAsync(...)` |
 | [`PathResolver.cs`](../../../MoonTTS.Core/Utilities/PathResolver.cs) | Static class | Legacy directory-creating wrapper over `PlatformPathProvider.Default` | `GetConfigDirectory()`, `GetLogsDirectory()`, `GetModelsDirectory()`, `GetEnginesDirectory()` |
 | [`PathSanitizer.cs`](../../../MoonTTS.Core/Utilities/PathSanitizer.cs) | Class (static method) | OS-safe folder name sanitizer | `DefaultFallbackName = "new_profile"`, `SanitizeFolderName(rawName)` |
 | [`PlatformPathProvider.cs`](../../../MoonTTS.Core/Utilities/PlatformPathProvider.cs) | Sealed class (`IPathProvider`) | Pure on-demand OS directory resolver | `Default`, `GetConfigDirectory()`, `GetLogsDirectory()`, `GetModelsDirectory()`, `GetEnginesDirectory()`, `GetHistoryDirectory()`, `GetProfilesDirectory()`, `GetLocalesDirectory()` |
@@ -64,7 +66,7 @@ This slice covers the six stateful application service managers and four core fi
 - `GetAvailableModels`, `GetEngines`, and `RefreshEngines` delegate directly to `IModelRegistry`.
 - `IsModelDownloaded(modelId)` fetches `ModelMetadata`, returns `false` if missing or `DownloadFiles.Count == 0`, resolves `_settingsManager.GetModelDirectory(modelId)`, and checks that every key in `DownloadFiles` passes `TryResolveSafeFilePath` and exists on disk.
 - `DownloadModelAsync` verifies metadata exists, creates the per-engine destination directory returned by `_settingsManager.GetModelDirectory(modelId)`, and delegates chunked downloading to `IModelDownloader.DownloadModelAsync`.
-- `DeleteModel` iterates `metadata.DownloadFiles.Keys`, resolves each via `TryResolveSafeFilePath`, skips missing files, and checks whether any other model with `m.Id != modelId && m.Id.EngineId == modelId.EngineId && IsModelDownloaded(m.Id)` also lists that key. Only unshared files are deleted. Returns failure if no files were deleted.
+- `DownloadManager.DeleteModel` pre-computes a `HashSet<string>` of filenames shared with other downloaded models of the same `EngineId`, deletes only unshared files via `TryResolveSafeFilePath`, and returns failure if no files were deleted.
 
 ### History Capture, Eviction, Matching & Replay (`HistoryManager`)
 
@@ -99,7 +101,7 @@ This slice covers the six stateful application service managers and four core fi
 - `PlatformPathProvider` computes paths on demand without caching or creating directories, validating that the resolved base directory is non-whitespace and `Path.IsPathRooted`. It exposes an `internal` constructor accepting custom `configBaseResolver` and `dataBaseResolver` delegates for unit testing.
 - `PathResolver` wraps `PlatformPathProvider.Default`, calls `Directory.CreateDirectory` on `GetLogsDirectory`, `GetModelsDirectory`, and `GetEnginesDirectory`, and throws `InvalidOperationException` on `Result<string>` failure.
 - `PathSanitizer.SanitizeFolderName` replaces OS-invalid filename/path characters plus `/ \ : * ? " < > |` with `_`, collapses consecutive underscores via `Regex.Replace(..., @"_+", "_")`, trims `' '`, `'.'`, and `'_'`, falls back to `"new_profile"` if empty, and appends `"_profile"` if matching reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`).
-- `AppLogger` formats `[yyyy-MM-dd HH:mm:ss.fff UTC] [LEVEL] [source] message` (plus exception text when provided), mirrors `WARN` and `ERROR` lines to `Console.Error`, acquires `Lock WriteLock`, creates `LazyLogDir.Value`, rotates `moontts.log` when `Length >= 2 MiB` (`2 * 1024 * 1024` bytes) across `moontts.log.1`..`moontts.log.3` (deleting `.3`), and appends UTF-8 text.
+- `AppLogger` formats `[yyyy-MM-dd HH:mm:ss.fff UTC] [LEVEL] [source] message` (plus exception text when provided), mirrors `WARN` and `ERROR` lines to `Console.Error`, enqueues lines into a bounded `Channel<string>` (`512`, `DropOldest`) drained by a background task, caches only successful `GetLogsDirectory()` resolutions (no poisoning `Lazy<string>`), rotates `moontts.log` when `Length >= 2 MiB` (`2 * 1024 * 1024` bytes) across `moontts.log.1`..`moontts.log.3`, and appends UTF-8 text.
 
 ---
 
@@ -107,7 +109,7 @@ This slice covers the six stateful application service managers and four core fi
 
 - **Result pattern over exceptions:** All fallible public manager operations and `IPathProvider` methods return `Result` or `Result<T>` rather than throwing business exceptions. Only legacy `PathResolver` unwraps via `GetOrThrow` (`InvalidOperationException`).
 - **AOT safety:** No reflection, dynamic proxies, or runtime code generation are used anywhere in these 10 files. `DictionaryManager` uses standard `Regex` (not `GeneratedRegex`, because patterns are built dynamically at runtime) with `RegexOptions.CultureInvariant` and a `TimeSpan.FromSeconds(1)` timeout. `PathSanitizer` uses `Regex.Replace` with a literal pattern `@"_+"`.
-- **Non-caching pure `IPathProvider`:** `PlatformPathProvider` resolves base directories dynamically on every call and never touches the filesystem, ensuring environment changes in tests are observed immediately. `AppLogger` is the sole file in this slice that caches a path (`Lazy<string> LazyLogDir = new(PathResolver.GetLogsDirectory)`).
+- **Non-caching pure `IPathProvider`:** `PlatformPathProvider` resolves base directories dynamically on every call and never touches the filesystem, ensuring environment changes in tests are observed immediately. `AppLogger` caches only a successful `GetLogsDirectory()` resolution so transient failures never permanently disable logging.
 - **Path confinement & sanitization:**
   - `DownloadManager.TryResolveSafeFilePath` rejects backslashes, rooted paths, and any `Path.GetFullPath` result that does not start with the normalized base directory plus trailing separator (`OrdinalIgnoreCase` on Windows, `Ordinal` elsewhere).
   - `HistoryManager.ResolveEntryWavPath` strips directory segments with `Path.GetFileName` and falls back to `tts_output_{entry.Id}.wav`.
@@ -122,7 +124,7 @@ This slice covers the six stateful application service managers and four core fi
 - **Lock-free dictionary reads:** `DictionaryManager._compiled` is a `volatile` reference to an immutable `CompiledDictionary` record. Readers in `ReplaceText` copy the reference to a local variable and execute against a consistent snapshot without locks. Writers rebuild a brand-new record and swap the reference atomically.
 - **Process-local logger lock:** `AppLogger` serializes directory creation, file size check, rotation, and UTF-8 append under a .NET `System.Threading.Lock` (`WriteLock`). `Console.Error.Write` executes outside the lock.
 - **Repository-mediated events:** `DictionaryManager`, `HistoryManager`, `HotkeyManager`, `ProfileManager`, and `SettingsManager` subscribe to `IConfigurationRepository` change events in their constructors using lambda/method references and **do not implement `IDisposable`**, assuming process/container-scoped singleton lifetime.
-- **No manager-level locks for read-modify-write:** `DictionaryManager`, `HistoryManager`, `HotkeyManager`, and `ProfileManager` copy `_repo.*` lists, mutate locally, and call `_repo.Save*`. Concurrent callers rely entirely on repository synchronization (see Section 8).
+- **Manager RMW locks:** `SettingsManager`, `DictionaryManager`, `HistoryManager`, `HotkeyManager`, and `ProfileManager` guard read-modify-write sequences with `_mutationLock` and propagate `Result` from repository mutators. `HistoryManager.AddEntry` uses `AtomicFileWriter.WriteAtomicAsync`, and `HotkeyManager.AssignToggleHotkey` clones `AppConfig` before saving.
 - **Event invocation order:**
   - `ProfileManager.DeleteProfile` fires `ProfileDeleted` before recreating `Default` when deleting the last profile, and after `SaveProfileData` / `ActiveProfileChanged` when multiple profiles remain.
   - `HotkeyManager.AssignToggleHotkey` invokes `OnToggleHotkeyChanged` after `_repo.SaveAppConfig`.
@@ -182,6 +184,6 @@ This slice covers the six stateful application service managers and four core fi
   - `AppLogger` is the sole remaining caller of static `PathResolver`; all managers and `JsonConfigurationRepository` accept injectable `IPathProvider` (defaulting to `PlatformPathProvider.Default`).
   - `SettingsManager.CurrentAppConfig` passes through directly to `_repo.AppConfig` (caching lives in [`JsonConfigurationRepository`](../infrastructure/persistence.md)).
 - **Implementation Caveats:**
-  - `AppLogger` resolves its log directory once via `Lazy<string>`, so an initial directory-resolution failure disables file logging for the process lifetime.
+  - `AppLogger` enqueues log writes to a bounded `Channel<string>` (512, `DropOldest`) drained on a background task and retries directory resolution after failures.
   - `DictionaryManager.ReplaceText` applies a 1-second regex timeout (`RegexMatchTimeoutException` propagates into `SpeechPipeline`'s catch block, returning a failed `Result<SpeechResult>`).
   - `HistoryManager.AddEntry` writes WAV files before `_repo.SaveHistory(entries)` (a failed metadata save could leave an unreferenced `.wav`), and `HotkeyManager.GetWavPath` trusts `activeProfile.FolderName` sanitized by `ProfileManager`.

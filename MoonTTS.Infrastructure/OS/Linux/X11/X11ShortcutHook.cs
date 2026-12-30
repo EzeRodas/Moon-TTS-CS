@@ -10,43 +10,45 @@ namespace MoonTTS.Infrastructure.OS.Linux.X11;
         - RegisterSingleShortcut(string id, ShortcutCombo combo) : void
         - FormatForX11Keysym(string mainKey) : string
         - EventLoop() : void
-        - HandleX11Error(nint display, ref LibX11.XErrorEvent errorEvent) : int
         - Dispose() : void
         - LibX11
+            - XConnectionNumber(nint display) : int
+            - poll(PollFd* fds, nuint nfds, int timeout) : int
+            - pipe2(int* fds, int flags) : int
+            - read(int fd, byte* buf, nuint count) : nint
+            - write(int fd, byte* buf, nuint count) : nint
+            - close(int fd) : int
             - XOpenDisplay(string? display_name) : nint
             - XDefaultRootWindow(nint display) : ulong
             - XStringToKeysym(string string_name) : nint
-            - XKeysymToKeycode(nint display, nint keysym) : uint
+            - XKeysymToKeycode(nint display, nint keysym) : byte
             - XGrabKey(
-                nint display, 
-                int keycode, 
-                uint modifiers, 
-                ulong grab_window, 
-                bool owner_events, 
-                int pointer_mode, 
+                nint display,
+                int keycode,
+                uint modifiers,
+                ulong grab_window,
+                bool owner_events,
+                int pointer_mode,
                 int keyboard_mode) : int
             - XUngrabKey(nint display, int keycode, uint modifiers, ulong grab_window) : int
             - XPending(nint display) : int
             - XNextEvent(nint display, ref XEvent event_return) : int
             - XFlush(nint display) : int
             - XCloseDisplay(nint display) : int
-            - XSetErrorHandler(XErrorHandlerDelegate handler) : nint
-            - XErrorHandlerDelegate
-            - XErrorEvent
+            - PollFd
             - XKeyEvent
             - XEvent
 */
 
 /* Shortcut hook for Linux X11 platform */
 
-public class X11ShortcutHook : IGlobalShortcutHook
+public partial class X11ShortcutHook : IGlobalShortcutHook
 {
     /* Mask of modifier bits relevant to shortcut matching (ignores CapsLock, NumLock, mouse buttons, and XKB layout groups) */
     private const uint SignificantModifiersMask =
         LibX11.ShiftMask | LibX11.ControlMask | LibX11.Mod1Mask | LibX11.Mod4Mask;
 
-    /* Static reference keeps the error callback alive across the process lifetime for Native AOT */
-    private static readonly LibX11.XErrorHandlerDelegate ErrorHandler = HandleX11Error;
+    private const int O_CLOEXEC = 0x80000;
 
     private readonly Lock _displayLock = new();
     private IntPtr _display;
@@ -68,7 +70,7 @@ public class X11ShortcutHook : IGlobalShortcutHook
     {
         lock (_displayLock)
         {
-            LibX11.XSetErrorHandler(ErrorHandler);
+            X11ErrorHandler.EnsureInstalled();
 
             /* Establishes connection with the X11 server */
             _display = LibX11.XOpenDisplay(null);
@@ -80,7 +82,7 @@ public class X11ShortcutHook : IGlobalShortcutHook
             _x11Fd = LibX11.XConnectionNumber(_display);
 
             int* fds = stackalloc int[2];
-            if (LibX11.pipe(fds) == 0)
+            if (LibX11.pipe2(fds, O_CLOEXEC) == 0)
             {
                 _wakeReadFd = fds[0];
                 _wakeWriteFd = fds[1];
@@ -166,35 +168,8 @@ public class X11ShortcutHook : IGlobalShortcutHook
     }
 
     /* Converts a normalized ShortcutCombo MainKey into X11's case-sensitive keysym name */
-    internal static string FormatForX11Keysym(string mainKey)
-    {
-        string rawKey = mainKey.Trim();
-        return rawKey.ToUpperInvariant() switch
-        {
-            "ENTER" or "RETURN" => "Return",
-            "ESC" or "ESCAPE" => "Escape",
-            "SPACE" => "space",
-            "TAB" => "Tab",
-            "BACKSPACE" => "BackSpace",
-            "DELETE" or "DEL" => "Delete",
-            "INSERT" or "INS" => "Insert",
-            "HOME" => "Home",
-            "END" => "End",
-            "PAGEUP" or "PAGE_UP" or "PGUP" => "Page_Up",
-            "PAGEDOWN" or "PAGE_DOWN" or "PGDN" => "Page_Down",
-            "UP" or "ARROWUP" => "Up",
-            "DOWN" or "ARROWDOWN" => "Down",
-            "LEFT" or "ARROWLEFT" => "Left",
-            "RIGHT" or "ARROWRIGHT" => "Right",
-            "PLUS" or "ADD" => "plus",
-            "MINUS" or "SUBTRACT" => "minus",
-            /* Function keys F1-F24 require uppercase 'F' in X11 */
-            var k when k.Length > 1 && k[0] == 'F' && int.TryParse(k[1..], out _) => k,
-            /* Single alphanumeric characters are lowercase in X11 */
-            var k when k.Length == 1 => k.ToLowerInvariant(),
-            _ => rawKey,
-        };
-    }
+    internal static string FormatForX11Keysym(string mainKey) =>
+        XkbKeysymMapper.ToKeysymName(mainKey);
 
     /* Blocks on poll() for X11 socket readiness or shutdown wakeup pipe (0% idle CPU, <1ms latency) */
     private unsafe void EventLoop()
@@ -259,13 +234,6 @@ public class X11ShortcutHook : IGlobalShortcutHook
         }
     }
 
-    /* Logs non-fatal X11 errors (such as BadAccess when another client already grabbed a key) instead of aborting */
-    private static int HandleX11Error(IntPtr display, ref LibX11.XErrorEvent errorEvent)
-    {
-        Console.Error.WriteLine($"[X11ShortcutHook] X11 error code={errorEvent.error_code}, request={errorEvent.request_code}");
-        return 0;
-    }
-
     /* Disposes the process and wakes the blocked poll() loop */
     public unsafe void Dispose()
     {
@@ -297,7 +265,7 @@ public class X11ShortcutHook : IGlobalShortcutHook
     /* Native C code that x11 expects to talk to */
     /* Here, https://xorg.freedesktop.org/releases/current/doc/libX11/libX11/libX11.html , Good luck :) */
     
-    private static class LibX11
+    private static partial class LibX11
     {
         private const string LibName = "libX11.so.6";
 
@@ -312,9 +280,6 @@ public class X11ShortcutHook : IGlobalShortcutHook
         public const uint Mod2Mask = 1 << 4; /* NumLock */
         public const uint Mod4Mask = 1 << 6; /* Super/Windows/Command */
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        public delegate int XErrorHandlerDelegate(IntPtr display, ref XErrorEvent error_event);
-
         public const short POLLIN = 0x0001;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -325,80 +290,65 @@ public class X11ShortcutHook : IGlobalShortcutHook
             public short revents;
         }
 
-        [DllImport(LibName)]
-        public static extern int XConnectionNumber(IntPtr display);
+        [LibraryImport(LibName)]
+        public static partial int XConnectionNumber(IntPtr display);
 
-        [DllImport("libc")]
-        public static extern unsafe int poll(PollFd* fds, nuint nfds, int timeout);
+        [LibraryImport("libc")]
+        public static unsafe partial int poll(PollFd* fds, nuint nfds, int timeout);
 
-        [DllImport("libc")]
-        public static extern unsafe int pipe(int* fds);
+        [LibraryImport("libc")]
+        public static unsafe partial int pipe2(int* fds, int flags);
 
-        [DllImport("libc")]
-        public static extern unsafe nint read(int fd, byte* buf, nuint count);
+        [LibraryImport("libc")]
+        public static unsafe partial nint read(int fd, byte* buf, nuint count);
 
-        [DllImport("libc")]
-        public static extern unsafe nint write(int fd, byte* buf, nuint count);
+        [LibraryImport("libc")]
+        public static unsafe partial nint write(int fd, byte* buf, nuint count);
 
-        [DllImport("libc")]
-        public static extern int close(int fd);
+        [LibraryImport("libc")]
+        public static partial int close(int fd);
 
-        [DllImport(LibName)]
-        public static extern IntPtr XOpenDisplay(string? display_name);
+        [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial IntPtr XOpenDisplay(string? display_name);
 
-        [DllImport(LibName)]
-        public static extern ulong XDefaultRootWindow(IntPtr display);
+        [LibraryImport(LibName)]
+        public static partial ulong XDefaultRootWindow(IntPtr display);
 
-        [DllImport(LibName)]
-        public static extern IntPtr XStringToKeysym(string string_name);
-        
-        [DllImport(LibName)]
-        public static extern uint XKeysymToKeycode(IntPtr display, IntPtr keysym);
+        [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
+        public static partial IntPtr XStringToKeysym(string string_name);
 
-        [DllImport(LibName)]
-        public static extern int XGrabKey(
+        [LibraryImport(LibName)]
+        public static partial byte XKeysymToKeycode(IntPtr display, IntPtr keysym);
+
+        [LibraryImport(LibName)]
+        public static partial int XGrabKey(
             IntPtr display,
             int keycode,
             uint modifiers,
             ulong grab_window,
-            bool owner_events,
+            [MarshalAs(UnmanagedType.Bool)] bool owner_events,
             int pointer_mode,
             int keyboard_mode);
-        
-        [DllImport(LibName)]
-        public static extern int XUngrabKey(
-            IntPtr display, 
-            int keycode, 
-            uint modifiers, 
+
+        [LibraryImport(LibName)]
+        public static partial int XUngrabKey(
+            IntPtr display,
+            int keycode,
+            uint modifiers,
             ulong grab_window);
 
-        [DllImport(LibName)]
-        public static extern int XPending(IntPtr display);
-        
-        [DllImport(LibName)]
-        public static extern int XNextEvent(IntPtr display, ref XEvent event_return);
+        [LibraryImport(LibName)]
+        public static partial int XPending(IntPtr display);
 
-        [DllImport(LibName)]
-        public static extern int XFlush(IntPtr display);
-        
-        [DllImport(LibName)]
-        public static extern int XCloseDisplay(IntPtr display);
+        [LibraryImport(LibName)]
+        public static partial int XNextEvent(IntPtr display, ref XEvent event_return);
 
-        [DllImport(LibName)]
-        public static extern IntPtr XSetErrorHandler(XErrorHandlerDelegate handler);
+        [LibraryImport(LibName)]
+        public static partial int XFlush(IntPtr display);
 
-        [StructLayout(LayoutKind.Sequential)]
-        public struct XErrorEvent
-        {
-            public int type;
-            public IntPtr display;
-            public ulong resourceid;
-            public ulong serial;
-            public byte error_code;
-            public byte request_code;
-            public byte minor_code;
-        }
-        
+        [LibraryImport(LibName)]
+        public static partial int XCloseDisplay(IntPtr display);
+
         /* Memory mapping of the C struct "XKeyEvent" from "/usr/include/X11/Xlib.h" */
 
         [StructLayout(LayoutKind.Sequential)]
@@ -415,7 +365,7 @@ public class X11ShortcutHook : IGlobalShortcutHook
             public int x, y;
             public int x_root, y_root;
             public uint state;     /* Modifiers Mask */
-            public uint keycode;   /* HArdware keycode */
+            public uint keycode;   /* Hardware keycode */
             public int same_screen;
         }
 

@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Infrastructure.Daemon;
 
-namespace MoonTTS.CLI.commands.Daemon;
+namespace MoonTTS.CLI.Commands.Daemon;
 
 /* Starts the background daemon and loads the model */
 

@@ -11,10 +11,23 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        if (Services.SingleInstanceService.TrySendToggleToExistingInstance())
+        if (!Services.SingleInstanceService.TryAcquireStartupMutex(out var startupMutex))
+        {
+            Services.SingleInstanceService.TrySendToggleToExistingInstance();
             return;
-        
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        }
+
+        using (startupMutex)
+        {
+            try
+            {
+                BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            }
+            finally
+            {
+                try { startupMutex?.ReleaseMutex(); } catch (ApplicationException) { }
+            }
+        }
     } 
 
     // Avalonia configuration, don't remove; also used by visual designer.

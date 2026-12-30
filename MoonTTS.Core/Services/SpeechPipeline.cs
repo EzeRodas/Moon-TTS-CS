@@ -1,9 +1,12 @@
+using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Audio;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Interfaces;
+using MoonTTS.Domain.ValueObjects;
 
 namespace MoonTTS.Core.Services;
 
@@ -146,6 +149,11 @@ public class SpeechPipeline : ISpeechPipeline
                 voiceOverridden = true;
             }
 
+            /* Snapshot model and voice before synthesis so mid-flight changes never misattribute history entries */
+            var configSnapshot = _settingsManager.CurrentAppConfig;
+            ModelId modelSnapshot = configSnapshot.ActiveModel;
+            string voiceSnapshot = engine.ActiveVoice;
+
             string processedText = options.ApplyDictionary
                 ? _dictionaryManager.ReplaceText(rawText)
                 : rawText;
@@ -158,8 +166,8 @@ public class SpeechPipeline : ISpeechPipeline
                 var cached = _historyManager.FindMatchingEntry(
                     rawText,
                     processedText,
-                    _settingsManager.CurrentAppConfig.ActiveModel,
-                    engine.ActiveVoice,
+                    modelSnapshot,
+                    voiceSnapshot,
                     effectiveSpeed);
                 if (cached != null)
                 {
@@ -299,34 +307,15 @@ public class SpeechPipeline : ISpeechPipeline
                     await _historyManager.AddEntry(
                         rawText,
                         wavMemory,
-                        config.ActiveModel,
-                        engine.ActiveVoice,
+                        modelSnapshot,
+                        voiceSnapshot,
                         processedText,
                         effectiveSpeed);
                 }
 
                 if (needExport)
                 {
-                    string exportPath = options.ExportPath!;
-                    string? exportDir = Path.GetDirectoryName(exportPath);
-                    if (!string.IsNullOrEmpty(exportDir))
-                        Directory.CreateDirectory(exportDir);
-
-                    string tempExportPath = $"{exportPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-                    try
-                    {
-                        await using (var fs = new FileStream(tempExportPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
-                        {
-                            await fs.WriteAsync(wavMemory, sessionToken);
-                            await fs.FlushAsync(sessionToken);
-                        }
-                        File.Move(tempExportPath, exportPath, overwrite: true);
-                    }
-                    catch
-                    {
-                        try { if (File.Exists(tempExportPath)) File.Delete(tempExportPath); } catch { }
-                        throw;
-                    }
+                    await AtomicFileWriter.WriteAtomicAsync(options.ExportPath!, wavMemory, sessionToken);
                 }
             }
 
@@ -440,7 +429,7 @@ public class SpeechPipeline : ISpeechPipeline
         }
     }
 
-    /* Reads a WAV file, parses its dynamic format header, configures active outputs, and plays PCM */
+    /* Streams a WAV file in 64 KiB frame-aligned PCM chunks without buffering the entire file in memory */
     private async Task<Result<(TimeSpan Duration, int PcmBytes)>> PlayWavCoreAsync(
         string wavPath,
         CancellationToken sessionToken)
@@ -449,13 +438,26 @@ public class SpeechPipeline : ISpeechPipeline
         if (!config.EnablePrimaryPlayback && !config.EnableMonitorPlayback)
             return Result<(TimeSpan, int)>.Success((TimeSpan.Zero, 0));
 
-        byte[] wavBytes = await File.ReadAllBytesAsync(wavPath, sessionToken);
-        AudioFormat format = FormatReader.GetFormatFromWavHeader(wavBytes);
-        ReadOnlyMemory<byte> pcm = FormatReader.TryGetDataChunk(wavBytes, out int dataOffset, out int dataLength)
-            ? wavBytes.AsMemory(dataOffset, dataLength)
-            : (wavBytes.Length > WavWriter.HeaderSize
-                ? wavBytes.AsMemory(WavWriter.HeaderSize)
-                : wavBytes);
+        await using var fs = new FileStream(
+            wavPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 65536,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        AudioFormat format;
+        long dataOffset;
+        long dataLength;
+        if (!FormatReader.TryReadWavMetadata(fs, out format, out dataOffset, out dataLength))
+        {
+            dataOffset = fs.Length > WavWriter.HeaderSize ? WavWriter.HeaderSize : 0;
+            dataLength = Math.Max(0, fs.Length - dataOffset);
+        }
+
+        int frameSize = Math.Max(1, format.FrameSize);
+        const int targetChunkBytes = 64 * 1024;
+        int chunkSize = Math.Max(frameSize, (targetChunkBytes / frameSize) * frameSize);
 
         string? primaryId = config.EnablePrimaryPlayback ? config.PrimaryAudioDeviceId : null;
         string? monitorId = config.EnableMonitorPlayback ? config.MonitorAudioDeviceId : null;
@@ -463,13 +465,41 @@ public class SpeechPipeline : ISpeechPipeline
         _audioPlayer.SetOutputDevices(primaryId, monitorId);
         _audioPlayer.SetVolume(config.PrimaryVolume, config.MonitorVolume);
 
-        var playResult = await _audioPlayer.PlayPcmAsync(pcm, format, sessionToken);
+        int totalPcmBytes = 0;
+
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadWavChunksAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            fs.Position = dataOffset;
+            long remaining = dataLength;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+            try
+            {
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int toRead = (int)Math.Min(chunkSize, remaining);
+                    int read = await fs.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                    if (read <= 0)
+                        break;
+
+                    remaining -= read;
+                    totalPcmBytes += read;
+                    yield return buffer.AsMemory(0, read);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        var playResult = await _audioPlayer.StreamPcmAsync(ReadWavChunksAsync(sessionToken), format, sessionToken);
         if (sessionToken.IsCancellationRequested)
             return Result<(TimeSpan, int)>.Failure(CancelledMessage);
         if (playResult.IsFailure)
             return Result<(TimeSpan, int)>.Failure(playResult.ErrorMessage ?? "Playback failed.", playResult.Exception);
 
-        return Result<(TimeSpan, int)>.Success((format.GetDuration(pcm.Length), pcm.Length));
+        return Result<(TimeSpan, int)>.Success((format.GetDuration(totalPcmBytes), totalPcmBytes));
     }
 
     /* Stops the underlying audio player only if the given session is still the active session */

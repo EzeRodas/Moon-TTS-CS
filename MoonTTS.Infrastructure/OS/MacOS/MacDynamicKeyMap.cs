@@ -14,29 +14,16 @@ namespace MoonTTS.Infrastructure.OS.MacOS;
             - CarbonLib : string
             - CoreFoundationLib : string
             - kUCKeyActionDown : ushort
-            - kUCKeyTranslateNoDeadKeysBit : uint
-            - dlopen(string path, int mode) : nint
-            - dlsym(nint handle, string symbol) : nint
-            - dlclose(nint handle) : nint
+            - kUCKeyTranslateNoDeadKeysMask : uint
             - TISCopyCurrentKeyboardInputSource() : nint
             - TISGetInputSourceProperty(nint inputSource, nint propertyKey) : nint
             - LMGetKbdType() : uint
-            - UCKeyTranslate(
-                nint keyLayoutPtr, 
-                uint virtualKeyCode, 
-                ushort keyAction, 
-                uint modifierKeyState, 
-                uint keyboardType, 
-                uint keyTranslateOptions, 
-                ref uint deadKeyState, 
-                uint maxStringLenght, 
-                ref uint actualStringLenght, 
-                char[] unicodeString) : int
+            - UCKeyTranslate(...) : int
             - CFDataGetBytePtr(nint theData) : nint
             - CFRelease(nint cf) : void
 */
 
-internal static class MacDynamicKeyMap
+internal static partial class MacDynamicKeyMap
 {
     private static readonly Lock _mapLock = new();
     private static Dictionary<string, uint>? _dynamicMap;
@@ -56,84 +43,88 @@ internal static class MacDynamicKeyMap
     }
 
     /* Builds the correct mapping for the user's layout */
-    private static void BuildLayoutMap()
+    private static unsafe void BuildLayoutMap()
     {
         _dynamicMap = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
-        /* Gets the Apple Carbon Text Input Sources (TIS) pointer for the layout property */
-        IntPtr libHandle = LibMac.dlopen(LibMac.CarbonLib, 2);
-        if (libHandle == IntPtr.Zero)
+        /* Loads the Carbon framework via NativeLibrary so it resolves cleanly under Native AOT */
+        if (!NativeLibrary.TryLoad(LibMac.CarbonLib, out IntPtr libHandle))
         {
             LoadQwertyFallback();
             return;
         }
 
-        IntPtr symbolPtr = LibMac.dlsym(libHandle, "kTISPropertyUnicodeKeyLayoutData");
-        if (symbolPtr == IntPtr.Zero)
+        try
         {
-            LibMac.dlclose(libHandle);
-            LoadQwertyFallback();
-            return;
-        }
-
-        IntPtr propertyKey = Marshal.ReadIntPtr(symbolPtr);
-        
-        /* Gets the user's current keyboard layout */
-        IntPtr currentKeyboard = LibMac.TISCopyCurrentKeyboardInputSource();
-        if (currentKeyboard == IntPtr.Zero)
-        {
-            LibMac.dlclose(libHandle);
-            LoadQwertyFallback();
-            return;
-        }
-
-        /* Gets raw byte data of the layout */
-        IntPtr layoutData = LibMac.TISGetInputSourceProperty(currentKeyboard, propertyKey);
-        if (layoutData == IntPtr.Zero)
-        {
-            LibMac.CFRelease(currentKeyboard);
-            LibMac.dlclose(libHandle);
-            LoadQwertyFallback();
-            return;
-        }
-
-        IntPtr keyboardLayoutPtr = LibMac.CFDataGetBytePtr(layoutData);
-        
-        /* Loops through every physical key (0-127) and checks what letter produces */
-        for (uint i = 0; i < 128; i++)
-        {
-            uint deadKeyState = 0;
-            char[] chars = new char[4];
-            uint actualStringLenght = 0;
-
-            /* Retrieves the produced result of pressing the key "i" */
-            LibMac.UCKeyTranslate(
-                keyboardLayoutPtr,
-                i,
-                LibMac.kUCKeyActionDown,
-                0, /* No modifiers like shift, ctrl, etc. */
-                LibMac.LMGetKbdType(),
-                LibMac.kUCKeyTranslateNoDeadKeysBit,
-                ref deadKeyState,
-                4,
-                ref actualStringLenght,
-                chars);
-
-            if (actualStringLenght > 0)
+            if (!NativeLibrary.TryGetExport(libHandle, "kTISPropertyUnicodeKeyLayoutData", out IntPtr symbolPtr))
             {
-                string keyChar = new string(chars, 0, (int)actualStringLenght).ToUpperInvariant();
+                LoadQwertyFallback();
+                return;
+            }
 
-                /* Saves to map */
-                if (!_dynamicMap.ContainsKey(keyChar))
+            IntPtr propertyKey = Marshal.ReadIntPtr(symbolPtr);
+
+            /* Gets the user's current keyboard layout */
+            IntPtr currentKeyboard = LibMac.TISCopyCurrentKeyboardInputSource();
+            if (currentKeyboard == IntPtr.Zero)
+            {
+                LoadQwertyFallback();
+                return;
+            }
+
+            try
+            {
+                /* Gets raw byte data of the layout */
+                IntPtr layoutData = LibMac.TISGetInputSourceProperty(currentKeyboard, propertyKey);
+                if (layoutData == IntPtr.Zero)
                 {
-                    _dynamicMap[keyChar] = i;
+                    LoadQwertyFallback();
+                    return;
+                }
+
+                IntPtr keyboardLayoutPtr = LibMac.CFDataGetBytePtr(layoutData);
+                uint kbdType = LibMac.LMGetKbdType();
+                ushort* unicodeBuffer = stackalloc ushort[4];
+
+                /* Loops through every physical key (0-127) and checks what character it produces */
+                for (uint i = 0; i < 128; i++)
+                {
+                    uint deadKeyState = 0;
+                    nuint actualStringLength = 0;
+
+                    int status = LibMac.UCKeyTranslate(
+                        keyboardLayoutPtr,
+                        (ushort)i,
+                        LibMac.kUCKeyActionDown,
+                        0, /* No modifiers like shift, ctrl, etc. */
+                        kbdType,
+                        LibMac.kUCKeyTranslateNoDeadKeysMask,
+                        ref deadKeyState,
+                        4,
+                        out actualStringLength,
+                        unicodeBuffer);
+
+                    if (status == 0 && actualStringLength > 0)
+                    {
+                        int count = (int)Math.Min(actualStringLength, 4);
+                        string keyChar = new string((char*)unicodeBuffer, 0, count).ToUpperInvariant();
+
+                        /* Saves to map */
+                        if (!_dynamicMap.ContainsKey(keyChar))
+                            _dynamicMap[keyChar] = i;
+                    }
                 }
             }
+            finally
+            {
+                LibMac.CFRelease(currentKeyboard);
+            }
         }
-        
-        LibMac.CFRelease(currentKeyboard);
-        LibMac.dlclose(libHandle);
-        
+        finally
+        {
+            NativeLibrary.Free(libHandle);
+        }
+
         /* Adds the keys that never change */
         AddFallbackNonPrintables();
     }
@@ -193,49 +184,40 @@ internal static class MacDynamicKeyMap
     }
     
     
-    private static class LibMac
+    private static partial class LibMac
     {
         public const string CarbonLib = "/System/Library/Frameworks/Carbon.framework/Versions/Current/Carbon";
         public const string CoreFoundationLib = "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current/CoreFoundation";
 
         public const ushort kUCKeyActionDown = 0;
-        public const uint kUCKeyTranslateNoDeadKeysBit = 0;
+        public const uint kUCKeyTranslateNoDeadKeysMask = 1u;
 
-        [DllImport("libdl.dylib")]
-        public static extern IntPtr dlopen(string path, int mode);
-        
-        [DllImport("libdl.dylib")]
-        public static extern IntPtr dlsym(IntPtr handle, string symbol);
-        
-        [DllImport("libdl.dylib")]
-        public static extern IntPtr dlclose(IntPtr handle);
+        [LibraryImport(CarbonLib)]
+        public static partial IntPtr TISCopyCurrentKeyboardInputSource();
 
-        [DllImport(CarbonLib)]
-        public static extern IntPtr TISCopyCurrentKeyboardInputSource();
-        
-        [DllImport(CarbonLib)]
-        public static extern IntPtr TISGetInputSourceProperty(IntPtr inputSource, IntPtr propertyKey);
-        
-        [DllImport(CarbonLib)]
-        public static extern uint LMGetKbdType();
+        [LibraryImport(CarbonLib)]
+        public static partial IntPtr TISGetInputSourceProperty(IntPtr inputSource, IntPtr propertyKey);
 
-        [DllImport(CarbonLib)]
-        public static extern int UCKeyTranslate(
+        [LibraryImport(CarbonLib)]
+        public static partial uint LMGetKbdType();
+
+        [LibraryImport(CarbonLib)]
+        public static unsafe partial int UCKeyTranslate(
             IntPtr keyLayoutPtr,
-            uint virtualKeyCode,
+            ushort virtualKeyCode,
             ushort keyAction,
             uint modifierKeyState,
             uint keyboardType,
             uint keyTranslateOptions,
             ref uint deadKeyState,
-            uint maxStringLenght,
-            ref uint actualStringLenght,
-            char[] unicodeString);
+            nuint maxStringLength,
+            out nuint actualStringLength,
+            ushort* unicodeString);
 
-        [DllImport(CoreFoundationLib)]
-        public static extern IntPtr CFDataGetBytePtr(IntPtr theData);
-        
-        [DllImport(CoreFoundationLib)]
-        public static extern void CFRelease(IntPtr cf);
+        [LibraryImport(CoreFoundationLib)]
+        public static partial IntPtr CFDataGetBytePtr(IntPtr theData);
+
+        [LibraryImport(CoreFoundationLib)]
+        public static partial void CFRelease(IntPtr cf);
     }
 }

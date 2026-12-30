@@ -28,6 +28,7 @@ namespace MoonTTS.Tests.EngineProtocol;
             - WaitForIdleAsync_WhileSynthesisIsGated_DoesNotCompleteUntilJobFinishes()
             - Dispose_WithActiveSynthesis_CancelsSynthesisToken()
             - Dispose_CalledMultipleTimes_DisposesResourcesOnce()
+            - HandleAsync_SynthesizeWithOversizedPcmBuffer_SlicesIntoFrameAlignedChunks()
             - CreateJsonFrame<T>(EngineOpcode opcode, T value, ...) : EngineFrame
             - FrameCaptureStream (Class)
                 - _lock
@@ -829,6 +830,55 @@ public sealed class EngineWorkerBaseTests
         // Assert
         Assert.True(await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(1, worker.DisposeResourcesCount);
+    }
+
+    /* Verifies SendAudioChunkAsync slices large PCM buffers into frame-aligned chunks not exceeding MaxAudioChunkBytes */
+    [Fact]
+    public async Task HandleAsync_SynthesizeWithOversizedPcmBuffer_SlicesIntoFrameAlignedChunks()
+    {
+        // Arrange
+        int totalBytes = (EngineWorkerBase.MaxAudioChunkBytes * 2) + 1234;
+        byte[] source = new byte[totalBytes];
+        for (int i = 0; i < source.Length; i++)
+            source[i] = (byte)(i % 251);
+
+        using var capture = new FrameCaptureStream();
+        using var worker = new TestEngineWorker(capture)
+        {
+            MetadataToReturn = new EngineMetadataMessage
+            {
+                EngineId = "test-engine",
+                AudioFormat = new EngineAudioFormat { SampleRate = 24000, Channels = 1, BitDepth = 16 }
+            },
+            SynthesizeHandler = (_, _, sendChunk) => sendChunk(source)
+        };
+        EngineFrame frame = CreateJsonFrame(
+            EngineOpcode.Synthesize,
+            new SynthesizeRequest { Text = "Long audio", VoiceId = "v1" },
+            EngineProtocolJsonContext.Default.SynthesizeRequest);
+
+        // Act
+        await worker.HandleAsync(frame).WaitAsync(TestTimeout);
+        var receivedChunks = new List<byte[]>();
+        while (true)
+        {
+            EngineFrame emitted = await capture.ReadNextFrameAsync();
+            if (emitted.Opcode == EngineOpcode.EndOfStream)
+                break;
+
+            Assert.Equal(EngineOpcode.AudioChunk, emitted.Opcode);
+            receivedChunks.Add(emitted.Payload.ToArray());
+        }
+        await worker.WaitForIdleAsync().WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.Equal(3, receivedChunks.Count);
+        Assert.All(receivedChunks, chunk =>
+        {
+            Assert.InRange(chunk.Length, 2, EngineWorkerBase.MaxAudioChunkBytes);
+            Assert.Equal(0, chunk.Length % 2);
+        });
+        Assert.Equal(source, receivedChunks.SelectMany(c => c).ToArray());
     }
 
     /* Serializes a typed protocol message into an EngineFrame using source-generated JSON metadata */

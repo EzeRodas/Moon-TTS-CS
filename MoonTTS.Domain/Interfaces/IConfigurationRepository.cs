@@ -1,3 +1,4 @@
+using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
 using MoonTTS.Domain.ValueObjects;
 
@@ -9,32 +10,32 @@ public interface IConfigurationRepository
     
     /* App Config */
     AppConfig AppConfig { get; }
-    void SaveAppConfig(AppConfig config);
+    Result SaveAppConfig(AppConfig config);
     event Action? AppConfigChanged;
     
     /* Engine Config */
     EngineConfig GetEngineConfig(ModelId model);
-    void SaveEngineConfig(ModelId model, EngineConfig config);
+    Result SaveEngineConfig(ModelId model, EngineConfig config);
     event Action? EngineConfigChanged;
     
     /* Dictionary */
     IReadOnlyList<DictionaryEntry> DictionaryEntries { get; }
-    void SaveDictionary(IReadOnlyList<DictionaryEntry> entries);
+    Result SaveDictionary(IReadOnlyList<DictionaryEntry> entries);
     event Action? DictionaryChanged;
     
     /* Profiles */
     ProfileDataStore ProfileData { get; }
-    void SaveProfileData(ProfileDataStore profile);
-    void SetActiveProfile(string profileName);
+    Result SaveProfileData(ProfileDataStore profile);
+    Result SetActiveProfile(string profileName);
     event Action? ProfilesChanged;
     
     /* Hotkeys */
     IReadOnlyList<HotkeyEntry>  Hotkeys { get; }
-    void SaveHotkeys(IReadOnlyList<HotkeyEntry> entries);
+    Result SaveHotkeys(IReadOnlyList<HotkeyEntry> entries);
     event Action? HotkeysChanged;
     
     /* History */
     IReadOnlyList<HistoryEntry> HistoryEntries { get; }
-    void SaveHistory(IReadOnlyList<HistoryEntry> entries);
+    Result SaveHistory(IReadOnlyList<HistoryEntry> entries);
     event Action? HistoryChanged;
 }

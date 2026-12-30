@@ -1,5 +1,5 @@
 # Builds the self-contained Windows x64 libespeak-ng.dll with numediart/MBROLA LibOneChannel
-# linked in-memory (and static MSVC CRT /MT) and stages espeak-ng-data into Engines/Mbrola/.
+# linked in-memory (and dynamic MSVC CRT /MD) and stages espeak-ng-data into Engines/Mbrola/.
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -100,7 +100,7 @@ void DLL_EXPORT close_MBR(void)
     [System.IO.File]::WriteAllText($OneChannelPath, $OneContent)
 
     $Lib1Obj = "$WorkDir\lib1.obj"
-    $ClMbrola = "`"$VcVars`" >nul && cl /nologo /O2 /MT /c /DTARGET_OS_DOS /DLITTLE_ENDIAN /D_CRT_SECURE_NO_WARNINGS /I`"$MbrolaSrc`" /I`"$MbrolaSrc\Misc`" /I`"$MbrolaSrc\Parser`" /I`"$MbrolaSrc\Engine`" /I`"$MbrolaSrc\Database`" /I`"$MbrolaSrc\LibOneChannel`" `"$MbrolaSrc\LibOneChannel\lib1.c`" /Fo`"$Lib1Obj`""
+    $ClMbrola = "`"$VcVars`" >nul && cl /nologo /O2 /MD /c /DTARGET_OS_DOS /DLITTLE_ENDIAN /D_CRT_SECURE_NO_WARNINGS /I`"$MbrolaSrc`" /I`"$MbrolaSrc\Misc`" /I`"$MbrolaSrc\Parser`" /I`"$MbrolaSrc\Engine`" /I`"$MbrolaSrc\Database`" /I`"$MbrolaSrc\LibOneChannel`" `"$MbrolaSrc\LibOneChannel\lib1.c`" /Fo`"$Lib1Obj`""
     cmd /c $ClMbrola
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile MBROLA lib1.c" }
 
@@ -125,12 +125,26 @@ void DLL_EXPORT close_MBR(void)
     $SynthPath = "$EspeakSrc\src\libespeak-ng\synth_mbrola.c"
     $SynthContent = [System.IO.File]::ReadAllText($SynthPath)
     $SynthContent = $SynthContent.Replace("char path[sizeof(path_home)+15];", "char path[4096];")
+    $SetterDecl = @"
+#include "mbrowrap.h"
+static char s_moon_mbrola_dir[4096] = {0};
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+void moon_set_mbrola_dir(const char *dir) {
+	if (!dir) { s_moon_mbrola_dir[0] = '\0'; return; }
+	snprintf(s_moon_mbrola_dir, sizeof(s_moon_mbrola_dir), "%s", dir);
+}
+"@.Replace("`r`n", "`n")
+    $SynthContent = $SynthContent.Replace("#include `"mbrowrap.h`"", $SetterDecl)
     $SynthTarget = "`tsprintf(path, `"%s/mbrola/%s`", path_home, mbrola_voice);"
     $SynthReplacement = @"
-	sprintf(path, "%s/mbrola/%s", path_home, mbrola_voice);
-	const char *moon_mbr = getenv("MOON_MBROLA_DIR");
+	snprintf(path, sizeof(path), "%s/mbrola/%s", path_home, mbrola_voice);
+	const char *moon_mbr = s_moon_mbrola_dir[0] ? s_moon_mbrola_dir : getenv("MOON_MBROLA_DIR");
 	if (GetFileLength(path) <= 0 && moon_mbr && moon_mbr[0]) {
-		sprintf(path, "%s/%s", moon_mbr, mbrola_voice);
+		snprintf(path, sizeof(path), "%s/%s", moon_mbr, mbrola_voice);
 	}
 	close_MBR();
 "@.Replace("`r`n", "`n")
@@ -147,13 +161,13 @@ extern "C" {
 
 int init_MBR(char *voice_path);
 void close_MBR(void);
-int reset_MBR(void);
-int read_MBR(void *buffer, int nb_samples);
+void reset_MBR(void);
+int read_MBR(short *buffer, int nb_samples);
 int write_MBR(char *data);
 int flush_MBR(void);
 int getFreq_MBR(void);
 void setVolumeRatio_MBR(float value);
-int lastErrorStr_MBR(char *buffer, int bufsize);
+char *lastErrorStr_MBR(char *buffer, int bufsize);
 void setNoError_MBR(int no_error);
 
 int load_MBR(void);
@@ -224,7 +238,7 @@ void unload_MBR(void) {}
     $LibOut = "$WorkDir\libespeak-ng.lib"
     $ExeOut = "$WorkDir\espeak-ng.exe"
 
-    $ClEspeak = "`"$VcVars`" >nul && cl /nologo /O2 /MT /MP /DLIBESPEAK_NG_EXPORT=1 /D_CRT_SECURE_NO_WARNINGS /DPATH_ESPEAK_DATA=\`"/usr/share/espeak-ng-data\`" /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\ucd-tools\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" $AllSrcQuoted `"$Lib1Obj`" /Fo`"$WorkDir\objs\\`" /LD /Fe`"$DllOut`" /link /IMPLIB:`"$LibOut`" /EXPORT:getFreq_MBR advapi32.lib && cl /nologo /O2 /MT /D_CRT_SECURE_NO_WARNINGS /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" `"$EspeakSrc\src\espeak-ng.c`" `"$EspeakSrc\src\compat\getopt.c`" `"$LibOut`" /Fo`"$WorkDir\objs\\`" /Fe`"$ExeOut`""
+    $ClEspeak = "`"$VcVars`" >nul && cl /nologo /O2 /MD /MP /DLIBESPEAK_NG_EXPORT=1 /D_CRT_SECURE_NO_WARNINGS /DPATH_ESPEAK_DATA=\`"/usr/share/espeak-ng-data\`" /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\ucd-tools\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" $AllSrcQuoted `"$Lib1Obj`" /Fo`"$WorkDir\objs\\`" /LD /Fe`"$DllOut`" /link /IMPLIB:`"$LibOut`" /EXPORT:getFreq_MBR /EXPORT:moon_set_mbrola_dir advapi32.lib && cl /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" `"$EspeakSrc\src\espeak-ng.c`" `"$EspeakSrc\src\compat\getopt.c`" `"$LibOut`" /Fo`"$WorkDir\objs\\`" /Fe`"$ExeOut`""
     cmd /c $ClEspeak
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile libespeak-ng.dll and espeak-ng.exe" }
 

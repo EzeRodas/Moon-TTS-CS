@@ -1,14 +1,22 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using MoonTTS.CLI.Utilities;
+using MoonTTS.Core.Services;
 using MoonTTS.Domain.Interfaces;
+using MoonTTS.Domain.ValueObjects;
+using MoonTTS.Infrastructure.Tts;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
-/* Sets the active voice for the active TTS engine */
+/* File Structure:
+        - SetVoiceCommand (Class)
+            - Build(IServiceProvider services) : Command
+*/
 
+/* Sets the active voice using cached voices.json and EngineConfig without spawning a worker when possible */
 public static class SetVoiceCommand
 {
+    /* Constructs the 'voice set' CLI command */
     public static Command Build(IServiceProvider services)
     {
         var command = new Command("set", "Sets the active voice.");
@@ -18,16 +26,36 @@ public static class SetVoiceCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             string voice = parseResult.GetValue(voiceArg) ?? string.Empty;
-            var engineProvider = services.GetRequiredService<ITtsEngineProvider>();
-
-            var engine = await engineProvider.GetEngineAsync(cancellationToken);
-            if (!engine.IsAvailable)
+            var settingsManager = services.GetRequiredService<SettingsManager>();
+            var activeModel = settingsManager.CurrentAppConfig.ActiveModel;
+            if (activeModel.IsUnselected)
             {
-                Terminal.Error("Error: No TTS model is currently loaded.");
+                Terminal.Error("Error: No TTS model is currently selected.");
                 return 1;
             }
 
-            var availableVoices = engine.ListVoices();
+            IReadOnlyList<VoiceInfo>? availableVoices = null;
+            var modelRegistry = services.GetRequiredService<IModelRegistry>();
+            var voiceStore = services.GetRequiredService<EngineVoiceStore>();
+            var engineDescriptor = modelRegistry.GetEngines()
+                .FirstOrDefault(e => string.Equals(e.Id, activeModel.EngineId, StringComparison.OrdinalIgnoreCase));
+
+            if (engineDescriptor != null)
+                availableVoices = voiceStore.TryGetVoices(engineDescriptor, activeModel.ModelName);
+
+            if (availableVoices == null)
+            {
+                var engineProvider = services.GetRequiredService<ITtsEngineProvider>();
+                var engine = await engineProvider.GetEngineAsync(cancellationToken);
+                if (!engine.IsAvailable)
+                {
+                    Terminal.Error("Error: No TTS model is currently loaded.");
+                    return 1;
+                }
+
+                availableVoices = engine.ListVoices();
+            }
+
             var targetVoice = availableVoices
                 .FirstOrDefault(v => string.Equals(v.Id, voice, StringComparison.OrdinalIgnoreCase))?.Id;
 
@@ -38,17 +66,17 @@ public static class SetVoiceCommand
                 return 1;
             }
 
-            try
+            var engineConfig = settingsManager.GetEngineConfig(activeModel);
+            engineConfig.VoiceId = targetVoice;
+            var saveResult = settingsManager.SaveEngineConfig(activeModel, engineConfig);
+            if (saveResult.IsFailure)
             {
-                engine.ActiveVoice = targetVoice;
-                Terminal.Success($"Successfully switched active voice to: {targetVoice}");
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                Terminal.Error($"Failed to set voice: {ex.Message}");
+                Terminal.Error($"Failed to set voice: {saveResult.ErrorMessage}");
                 return 1;
             }
+
+            Terminal.Success($"Successfully switched active voice to: {targetVoice}");
+            return 0;
         });
 
         return command;

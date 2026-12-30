@@ -1,4 +1,4 @@
-using MoonTTS.CLI.commands.Output;
+using MoonTTS.CLI.Commands.Output;
 using MoonTTS.Domain.Entities;
 using Xunit;
 

@@ -18,7 +18,7 @@ namespace MoonTTS.Infrastructure.OS.MacOS;
 /* Overlay helper for macOS. There is no taskbar that reappears over a fullscreen app, the only requirement is that
    the window may join the fullscreen Space of another app, which NSWindowCollectionBehaviorFullScreenAuxiliary
    together with CanJoinAllSpaces allows. The on-top level itself is owned by the UI framework. */
-public sealed class MacWindowOverlayHelper : IWindowOverlayHelper
+public sealed partial class MacWindowOverlayHelper : IWindowOverlayHelper
 {
     private const nuint CanJoinAllSpaces = 1 << 0;
     private const nuint FullScreenAuxiliary = 1 << 8;
@@ -60,15 +60,15 @@ public sealed class MacWindowOverlayHelper : IWindowOverlayHelper
     }
 
     /* Objective-C runtime entry points */
-    private static class LibObjc
+    private static partial class LibObjc
     {
         private const string LibName = "/usr/lib/libobjc.A.dylib";
 
-        [DllImport(LibName, EntryPoint = "sel_registerName")]
-        public static extern nint SelRegisterName(string name);
+        [LibraryImport(LibName, EntryPoint = "sel_registerName", StringMarshalling = StringMarshalling.Utf8)]
+        public static partial nint SelRegisterName(string name);
 
         /* objc_msgSend for a selector taking one NSUInteger argument and returning nothing */
-        [DllImport(LibName, EntryPoint = "objc_msgSend")]
-        public static extern void SendCollectionBehavior(nint receiver, nint selector, nuint behavior);
+        [LibraryImport(LibName, EntryPoint = "objc_msgSend")]
+        public static partial void SendCollectionBehavior(nint receiver, nint selector, nuint behavior);
     }
 }

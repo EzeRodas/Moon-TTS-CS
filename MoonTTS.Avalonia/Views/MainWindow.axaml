@@ -12,104 +12,81 @@
         TransparencyLevelHint="Transparent"
         WindowDecorations="None"
         WindowStartupLocation="Manual"
-        Padding="1"
+        Padding="0"
         CanResize="False"
         ShowInTaskbar="False"
         Topmost="True"
-        CornerRadius="100"
-        >
-        
+        Width="780"
+        Height="60"
+        CornerRadius="100">
+
     <!-- Makes the window hide on pressing escape with the app focused -->
     <Window.KeyBindings>
         <KeyBinding Gesture="Escape" Command="{Binding CloseAppCommand}"/>
     </Window.KeyBindings>
     <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-             to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
         <vm:MainViewModel />
     </Design.DataContext>
 
-    <StackPanel 
+    <StackPanel
         Width="780"
         Height="60"
         Spacing="12"
-        Orientation="Horizontal"
-        >
+        Orientation="Horizontal">
         <!-- About button -->
-        <Panel 
+        <Panel
             VerticalAlignment="Center"
             HorizontalAlignment="Center"
             Margin="6, 6, 0, 6"
-            Background="Transparent"
-            >
-            <Border 
+            Background="Transparent">
+            <Border
                 Width="48"
                 Height="48"
                 CornerRadius="100"
                 Background="Transparent"
                 BorderThickness="0"
-                BoxShadow="0 2 6 0 #30000000"
-                >
+                BoxShadow="0 2 6 0 #30000000">
                 <HyperlinkButton
                     Name="AboutBtn"
                     AutomationProperties.Name="{Binding L.Strings.AboutAria}"
+                    AutomationProperties.HelpText="{Binding L.Strings.AboutTooltip}"
+                    ToolTip.Tip="{Binding L.Strings.AboutTooltip}"
                     NavigateUri="https://github.com/EzeRodas/Moon-TTS-CS"
-                    Width="48" 
-                    Height="48" 
+                    Width="48"
+                    Height="48"
                     CornerRadius="100"
                     Background="Transparent"
                     Cursor="Hand"
-                    Classes="AboutBtn"
-                    >
-                    <Image 
-                        Source="../Assets/icon.png" 
+                    Classes="AboutBtn">
+                    <Image
+                        Source="../Assets/icon.png"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Height="48"
-                        Width="48"
-                        >
+                        Width="48">
                         <Image.Clip>
                             <EllipseGeometry RadiusX="23.8" RadiusY="23.8" Center="24,24"/>
                         </Image.Clip>
                     </Image>
                 </HyperlinkButton>
             </Border>
-            <Popup IsOpen="{Binding IsPointerOver, ElementName=AboutBtn}"
-                   PlacementTarget="{Binding ElementName=AboutBtn}"
-                   Placement="Top"
-                   VerticalOffset="-6"
-                   IsLightDismissEnabled="False">
-                <Border Background="White"
-                        BorderBrush="#E5E7EB"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="8,4">
-                    <Border.BoxShadow>
-                        <BoxShadows>0 4 12 0 #30000000</BoxShadows>
-                    </Border.BoxShadow>
-                    <TextBlock Text="{Binding L.Strings.AboutTooltip}"
-                               Foreground="#111827"
-                               FontSize="11"
-                               FontWeight="Medium"/>
-                </Border>
-            </Popup>
         </Panel>
-        
+
         <!-- Drag Button -->
-        <Border 
-            Width="48" 
-            Height="48" 
-            CornerRadius="48" 
+        <Border
+            Width="48"
+            Height="48"
+            CornerRadius="48"
             Background="White"
             Cursor="Hand"
             BorderThickness="0"
             Margin="0, 6, 0, 6"
             x:Name="DragBtn"
             AutomationProperties.Name="{Binding L.Strings.DragWindowAria}"
+            ToolTip.Tip="{Binding L.Strings.DragWindowAria}"
             PointerPressed="DragButton_PointerPressed"
             PointerReleased="DragButton_PointerReleased"
-            BoxShadow="0 2 6 0 #30000000"
-            >
+            BoxShadow="0 2 6 0 #30000000">
             <Path
                 Data="M18 9l3 3l-3 3 M15 12h6 M6 9l-3 3l3 3 M3 12h6 M9 18l3 3l3 -3 M12 15v6 M15 6l-3 -3l-3 3 M12 3v6"
                 Width="28"
@@ -118,10 +95,9 @@
                 StrokeJoin="Round"
                 Stretch="Fill"
                 Stroke="#333"
-                StrokeThickness="3"
-            />
+                StrokeThickness="3"/>
         </Border>
-        
+
         <!-- Settings Button -->
         <Border
             Width="48"
@@ -129,12 +105,11 @@
             CornerRadius="48"
             BorderThickness="0"
             Background="Transparent"
-            BoxShadow="0 2 6 0 #30000000"
-            >
-            <Button 
-                Width="48" 
-                Height="48" 
-                CornerRadius="100" 
+            BoxShadow="0 2 6 0 #30000000">
+            <Button
+                Width="48"
+                Height="48"
+                CornerRadius="100"
                 Background="White"
                 HorizontalContentAlignment="Center"
                 VerticalContentAlignment="Center"
@@ -142,9 +117,8 @@
                 Margin="0, 6, 0, 6"
                 x:Name="SettingsBtn"
                 AutomationProperties.Name="{Binding L.Strings.OpenSettingsAria}"
-                Command="{Binding ToggleSettingsCommand}"
-                >
-                
+                ToolTip.Tip="{Binding L.Strings.OpenSettingsAria}"
+                Command="{Binding ToggleSettingsCommand}">
                 <Path
                     Data="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065 M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"
                     Width="28"
@@ -153,16 +127,14 @@
                     StrokeJoin="Round"
                     Stretch="Fill"
                     Stroke="#333"
-                    StrokeThickness="3"
-                />
+                    StrokeThickness="3"/>
             </Button>
         </Border>
-        
+
         <!-- Input Box -->
         <Grid
             Width="492"
-            Margin="0, 6, 0, 6"
-            >
+            Margin="0, 6, 0, 6">
             <Border
                 BorderBrush="Transparent"
                 Width="492"
@@ -170,25 +142,22 @@
                 Background="Transparent"
                 BorderThickness="0"
                 CornerRadius="100"
-                BoxShadow="0 2 6 0 #30000000"
-                >
-                <!-- TextBox -->
-                <TextBox 
+                BoxShadow="0 2 6 0 #30000000">
+                <TextBox
                     Text="{Binding TextToSpeak, Mode=TwoWay}"
                     x:Name="InputBox"
+                    Classes.synthesizing="{Binding IsSynthesizing}"
                     AutomationProperties.Name="{Binding L.Strings.InputBoxAria}"
                     PlaceholderText="{Binding L.Strings.InsertTextPlaceholder}"
-                    CornerRadius="100" 
-                    Padding="20,0,20,0"
-                    FontSize="20" 
+                    CornerRadius="100"
+                    FontSize="20"
                     Width="492"
-                    PlaceholderForeground="#333"
+                    PlaceholderForeground="#4B5563"
                     VerticalContentAlignment="Center"
                     BorderThickness="0"
                     Background="White"
-                    Foreground="#333"
-                    CaretBrush="#333"
-                >
+                    Foreground="#111827"
+                    CaretBrush="#111827">
                     <TextBox.KeyBindings>
                         <KeyBinding Gesture="Enter" Command="{Binding PlayCommand}"/>
                     </TextBox.KeyBindings>
@@ -199,23 +168,22 @@
                 HorizontalAlignment="Right"
                 Spacing="4"
                 ZIndex="2"
-                IsVisible="{Binding IsSynthesizing}"
-                >
+                IsVisible="{Binding IsSynthesizing}">
                 <!-- Pause / Resume Button -->
-                <Button 
-                    Width="44" 
-                    Height="44" 
+                <Button
+                    Width="44"
+                    Height="44"
                     Margin="2"
-                    CornerRadius="48" 
+                    CornerRadius="48"
                     Background="White"
                     HorizontalAlignment="Right"
                     HorizontalContentAlignment="Center"
                     VerticalContentAlignment="Center"
                     x:Name="PauseBtn"
                     AutomationProperties.Name="{Binding L.Strings.PauseResumeAria}"
+                    ToolTip.Tip="{Binding L.Strings.PauseResumeAria}"
                     Command="{Binding PauseResumeCommand}"
-                    Cursor="Hand"
-                >
+                    Cursor="Hand">
                     <StackPanel>
                         <Path
                             Data="M9 4h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h2a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2z M17 4h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h2a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2z"
@@ -224,11 +192,10 @@
                             StrokeLineCap="Round"
                             StrokeJoin="Round"
                             Stretch="Fill"
-                            Fill="#333"
+                            Fill="#111827"
                             Stroke="Transparent"
                             StrokeThickness="3"
-                            IsVisible="{Binding !IsPaused}"
-                        />
+                            IsVisible="{Binding !IsPaused}"/>
                         <Path
                             Data="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"
                             Width="20"
@@ -236,29 +203,28 @@
                             StrokeLineCap="Round"
                             StrokeJoin="Round"
                             Stretch="Fill"
-                            Fill="#333"
+                            Fill="#111827"
                             Stroke="Transparent"
                             StrokeThickness="3"
-                            IsVisible="{Binding IsPaused}"
-                        />
+                            IsVisible="{Binding IsPaused}"/>
                     </StackPanel>
                 </Button>
                 <!-- Stop Button -->
-                <Button 
-                    Width="44" 
-                    Height="44" 
+                <Button
+                    Width="44"
+                    Height="44"
                     Margin="0, 0, 4, 0"
-                    CornerRadius="48" 
+                    CornerRadius="48"
                     HorizontalAlignment="Right"
                     HorizontalContentAlignment="Center"
                     VerticalContentAlignment="Center"
                     Classes="StopBtn"
                     Cursor="Hand"
-                    Background="#f66"
+                    Background="#B91C1C"
                     x:Name="StopBtn"
                     AutomationProperties.Name="{Binding L.Strings.StopPlaybackAria}"
-                    Command="{Binding StopCommand}"
-                >
+                    ToolTip.Tip="{Binding L.Strings.StopPlaybackAria}"
+                    Command="{Binding StopCommand}">
                     <Path
                         Data="M17 4h-10a3 3 0 0 0 -3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3 -3v-10a3 3 0 0 0 -3 -3z"
                         Width="20"
@@ -266,10 +232,9 @@
                         StrokeLineCap="Round"
                         StrokeJoin="Round"
                         Stretch="Fill"
-                        Fill="#333"
+                        Fill="#FFFFFF"
                         Stroke="Transparent"
-                        StrokeThickness="3"
-                    />
+                        StrokeThickness="3"/>
                 </Button>
             </StackPanel>
 
@@ -279,24 +244,39 @@
                 PlacementTarget="{Binding ElementName=InputBox}"
                 Placement="Top"
                 VerticalOffset="-8"
-                IsLightDismissEnabled="False"
-                >
+                IsLightDismissEnabled="True">
                 <Border
-                    MaxWidth="420"
-                    Background="#EF4444"
+                    MaxWidth="440"
+                    Background="#B91C1C"
                     CornerRadius="8"
-                    Padding="16,10"
-                    >
-                    <TextBlock
-                        Text="{Binding StatusMessage}"
-                        Foreground="White"
-                        TextWrapping="Wrap"
-                        FontWeight="Medium"
-                        TextAlignment="Center"
-                    />
+                    Padding="14,10">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock
+                            Text="{Binding StatusMessage}"
+                            AutomationProperties.LiveSetting="Assertive"
+                            Foreground="#FFFFFF"
+                            TextWrapping="Wrap"
+                            FontWeight="Medium"
+                            VerticalAlignment="Center"/>
+                        <Button
+                            Grid.Column="1"
+                            Content="✕"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            CornerRadius="12"
+                            Background="Transparent"
+                            Foreground="#FFFFFF"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"
+                            Cursor="Hand"
+                            AutomationProperties.Name="{Binding L.Strings.CloseSettingsAria}"
+                            Command="{Binding DismissStatusCommand}"/>
+                    </Grid>
                 </Border>
             </Popup>
         </Grid>
+
         <!-- Send Button -->
         <Border
             Width="48"
@@ -304,21 +284,20 @@
             CornerRadius="100"
             Background="Transparent"
             BorderThickness="0"
-            BoxShadow="0 2 6 0 #30000000"
-            >
-            <Button 
-                Width="48" 
-                Height="48" 
+            BoxShadow="0 2 6 0 #30000000">
+            <Button
+                Width="48"
+                Height="48"
                 Margin="0, 6, 0, 6"
-                CornerRadius="48" 
+                CornerRadius="48"
                 Background="White"
                 HorizontalContentAlignment="Center"
                 VerticalContentAlignment="Center"
                 Cursor="Hand"
                 x:Name="PlayBtn"
                 AutomationProperties.Name="{Binding L.Strings.SpeakTextAria}"
-                Command="{Binding PlayCommand}"
-            >
+                ToolTip.Tip="{Binding L.Strings.SpeakTextAria}"
+                Command="{Binding PlayCommand}">
                 <Path
                     Data="M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3 -5a9 9 0 0 0 6 -8a3 3 0 0 0 -3 -3a9 9 0 0 0 -8 6a6 6 0 0 0 -5 3 M7 14a6 6 0 0 0 -3 6a6 6 0 0 0 6 -3 M14 9a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
                     Width="24"
@@ -327,10 +306,10 @@
                     StrokeJoin="Round"
                     Stretch="Fill"
                     Stroke="#333"
-                    StrokeThickness="3"
-                />
+                    StrokeThickness="3"/>
             </Button>
         </Border>
+
         <!-- Close Button -->
         <Border
             Width="24"
@@ -341,20 +320,19 @@
             Margin="0, 6, 6, 6"
             BoxShadow="0 2 6 0 #30000000"
             VerticalAlignment="Top"
-            HorizontalAlignment="Left"
-            >
-            <Button 
-                Width="24" 
-                Height="24" 
-                CornerRadius="48" 
+            HorizontalAlignment="Left">
+            <Button
+                Width="24"
+                Height="24"
+                CornerRadius="48"
                 Background="White"
                 HorizontalContentAlignment="Center"
                 VerticalContentAlignment="Center"
                 Cursor="Hand"
                 Classes="CloseBtn"
                 AutomationProperties.Name="{Binding L.Strings.HideWindowAria}"
-                Command="{Binding CloseAppCommand}"
-            >
+                ToolTip.Tip="{Binding L.Strings.HideWindowAria}"
+                Command="{Binding CloseAppCommand}">
                 <Path
                     Data="M18 6l-12 12 M6 6l12 12"
                     Width="8"
@@ -363,16 +341,12 @@
                     StrokeJoin="Round"
                     Stretch="Fill"
                     Stroke="#333"
-                    StrokeThickness="3"
-                    
-                />
+                    StrokeThickness="3"/>
             </Button>
         </Border>
     </StackPanel>
+
     <Window.Styles>
-        
-        <!-- Button Styling -->
-        
         <Style Selector="Button /template/ ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
@@ -388,9 +362,7 @@
         <Style Selector="Button:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="#bbb"/>
         </Style>
-        
-        <!-- About Button -->
-        
+
         <Style Selector="Button.AboutBtn:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
         </Style>
@@ -398,9 +370,7 @@
         <Style Selector="Button.AboutBtn:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
         </Style>
-        
-        <!-- Drag Button Styling -->
-        
+
         <Style Selector="Border#DragBtn">
             <Setter Property="RenderTransformOrigin" Value="50%,50%"/>
             <Setter Property="RenderTransform" Value="scale(1)"/>
@@ -419,39 +389,37 @@
         <Style Selector="Border#DragBtn:pointerover">
             <Setter Property="Background" Value="#ddd"/>
         </Style>
-        
+
         <Style Selector="Border#DragBtn.Pressed">
             <Setter Property="RenderTransform" Value="scale(0.98)"/>
             <Setter Property="Background" Value="#bbb"/>
         </Style>
-        
-        <!-- Stop Button -->
 
         <Style Selector="Button.CloseBtn:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="#d55"/>
         </Style>
 
-        
         <Style Selector="Button.CloseBtn:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="#b44"/>
         </Style>
-        
-        <!-- Close Button -->
-        
+
         <Style Selector="Button.StopBtn:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#d55"/>
+            <Setter Property="Background" Value="#991B1B"/>
         </Style>
 
         <Style Selector="Button.StopBtn:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#b44"/>
+            <Setter Property="Background" Value="#7F1D1D"/>
         </Style>
-        
-        <!-- Textbox Styling -->
-        
+
         <Style Selector="TextBox">
             <Setter Property="Background" Value="White"/>
             <Setter Property="BorderBrush" Value="Gray"/>
             <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="20,0,20,0"/>
+        </Style>
+
+        <Style Selector="TextBox.synthesizing">
+            <Setter Property="Padding" Value="20,0,104,0"/>
         </Style>
 
         <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
@@ -465,4 +433,3 @@
         </Style>
     </Window.Styles>
 </Window>
-

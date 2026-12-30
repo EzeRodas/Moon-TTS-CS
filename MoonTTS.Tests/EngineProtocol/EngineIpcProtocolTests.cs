@@ -23,6 +23,8 @@ namespace MoonTTS.Tests.EngineProtocol;
             - ReadFrameAsync_WithBadMagicBytes_ThrowsInvalidDataException(byte first, byte second)
             - ReadFrameAsync_WithOversizedHeaderPayloadLength_ThrowsInvalidDataException(uint claimedLength)
             - WriteFrameAsync_WithPayloadExceedingMaxPayloadSize_ThrowsInvalidOperationException()
+            - WriteFrameAsync_WithSmallAndThresholdPayload_CoalescesIntoSingleWriteAndRoundTrips(int payloadLength)
+            - WriteCountingStream (Class)
 */
 
 /* Unit tests for EngineIpcProtocol binary framing and EngineProtocolJsonContext AOT JSON serialization */
@@ -498,5 +500,62 @@ public sealed class EngineIpcProtocolTests
             EngineIpcProtocol.WriteFrameAsync(stream, EngineOpcode.AudioChunk, oversized).AsTask());
         Assert.Equal($"Engine IPC payload too large: {oversized.Length} bytes.", ex.Message);
         Assert.Equal(0, stream.Length);
+    }
+
+    /* Verifies payloads at or below 64 KiB are coalesced with the 8-byte header into a single WriteAsync call */
+    [Theory]
+    [InlineData(0)]
+    [InlineData(64)]
+    [InlineData(65536)]
+    public async Task WriteFrameAsync_WithSmallAndThresholdPayload_CoalescesIntoSingleWriteAndRoundTrips(int payloadLength)
+    {
+        // Arrange
+        byte[] payload = new byte[payloadLength];
+        for (int i = 0; i < payload.Length; i++)
+            payload[i] = (byte)(i & 0xFF);
+
+        using var counting = new WriteCountingStream();
+
+        // Act
+        await EngineIpcProtocol.WriteFrameAsync(counting, EngineOpcode.AudioChunk, payload);
+        counting.Inner.Position = 0;
+        EngineFrame? frame = await EngineIpcProtocol.ReadFrameAsync(counting.Inner);
+
+        // Assert
+        Assert.Equal(1, counting.WriteCount);
+        Assert.NotNull(frame);
+        Assert.Equal(EngineOpcode.AudioChunk, frame.Value.Opcode);
+        Assert.Equal(payload, frame.Value.Payload.ToArray());
+    }
+
+    /* Helper stream counting write invocations while buffering written bytes in memory */
+    private sealed class WriteCountingStream : Stream
+    {
+        public MemoryStream Inner { get; } = new();
+        public int WriteCount { get; private set; }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => Inner.Length;
+        public override long Position { get => Inner.Position; set => Inner.Position = value; }
+
+        public override void Flush() => Inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => Inner.FlushAsync(cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            WriteCount++;
+            Inner.Write(buffer, offset, count);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            WriteCount++;
+            return Inner.WriteAsync(buffer, cancellationToken);
+        }
     }
 }

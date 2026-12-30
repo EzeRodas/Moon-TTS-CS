@@ -26,6 +26,7 @@ public class HotkeyManager
     private readonly ISpeechPipeline _speechPipeline;
     private readonly IConfigurationRepository _repo;
     private readonly IPathProvider _pathProvider;
+    private readonly Lock _mutationLock = new();
 
     /* Event for the AvaloniaUI to refresh */
     public event Action? OnHotkeysChanged;
@@ -50,16 +51,25 @@ public class HotkeyManager
 
     public string GetToggleHotkey() => _repo.AppConfig.ToggleAppHotkey;
 
+    /* Validates and persists the global toggle hotkey on a cloned AppConfig */
     public Result AssignToggleHotkey(string hotkey)
     {
         if (string.IsNullOrWhiteSpace(hotkey) || !ShortcutCombo.TryParse(hotkey, out var parsed) || parsed == null)
             return Result.Failure("Invalid hotkey combination.");
 
-        var config = _repo.AppConfig;
-        config.ToggleAppHotkey = parsed.ToString();
+        string canonical = parsed.ToString();
+        Result saveResult;
+        lock (_mutationLock)
+        {
+            var config = _repo.AppConfig.Clone();
+            config.ToggleAppHotkey = canonical;
+            saveResult = _repo.SaveAppConfig(config);
+        }
 
-        _repo.SaveAppConfig(config);
-        OnToggleHotkeyChanged?.Invoke(config.ToggleAppHotkey);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        OnToggleHotkeyChanged?.Invoke(canonical);
         return Result.Success();
     }
 
@@ -84,10 +94,9 @@ public class HotkeyManager
 
         HotkeyEntry? existing = _repo.Hotkeys.FirstOrDefault(e => string.Equals(e.Hotkey, canonicalHotkey, StringComparison.OrdinalIgnoreCase));
         Guid entryId = existing?.Id ?? Guid.NewGuid();
-        bool isNew = existing == null;
 
         /* Checks that the limit of entries hasn't been reached */
-        if (isNew && _repo.Hotkeys.Count >= AppConstants.MaxHotkeyEntries)
+        if (existing == null && _repo.Hotkeys.Count >= AppConstants.MaxHotkeyEntries)
             return Result.Failure($"Maximum limit of {AppConstants.MaxHotkeyEntries} entries reached.");
 
         /* Retrieves the path and ensures the profile folder exists before synthesis exports the WAV */
@@ -112,21 +121,28 @@ public class HotkeyManager
         if (synthResult.IsFailure)
             return Result.Failure($"Failed to generate hotkey audio: {synthResult.ErrorMessage}");
 
-        var entries = _repo.Hotkeys.ToList();
-        /* Adds entry only if synthesis succeeded */
-        if (isNew)
+        Result saveResult;
+        lock (_mutationLock)
         {
-            entries.Add(new HotkeyEntry { Id = entryId, Text = text, Hotkey = canonicalHotkey });
+            var entries = _repo.Hotkeys.ToList();
+            var current = entries.FirstOrDefault(e => e.Id == entryId);
+            if (current == null)
+            {
+                if (entries.Count >= AppConstants.MaxHotkeyEntries)
+                    return Result.Failure($"Maximum limit of {AppConstants.MaxHotkeyEntries} entries reached.");
+
+                entries.Add(new HotkeyEntry { Id = entryId, Text = text, Hotkey = canonicalHotkey });
+            }
+            else
+            {
+                current.Text = text;
+                current.Hotkey = canonicalHotkey;
+            }
+
+            saveResult = _repo.SaveHotkeys(entries);
         }
-        else
-        {
-            var target = entries.First(e => e.Id == entryId);
-            target.Text = text;
-            target.Hotkey = canonicalHotkey;
-        }
-        
-        _repo.SaveHotkeys(entries);
-        return Result.Success();
+
+        return saveResult;
     }
 
     /* Plays the pre-rendered audio associated with a hotkey by its unique entry ID */
@@ -163,27 +179,35 @@ public class HotkeyManager
     /* Deletes a specific hotkey */
     public Result DeleteHotkey(Guid entryId)
     {
-        /* Checks if the hotkey to delete exists */
-        var entry = _repo.Hotkeys.FirstOrDefault(e => e.Id == entryId);
-        if (entry == null) 
-            return Result.Failure($"Hotkey entry '{entryId}' was not found.");
+        string wavPath;
+        Result saveResult;
+        lock (_mutationLock)
+        {
+            /* Checks if the hotkey to delete exists */
+            var entry = _repo.Hotkeys.FirstOrDefault(e => e.Id == entryId);
+            if (entry == null)
+                return Result.Failure($"Hotkey entry '{entryId}' was not found.");
 
-        /* If the hotkey exists, removes the associated WAV file */
-        var wavPathResult = GetWavPath(entryId);
-        if (wavPathResult.IsFailure)
-            return Result.Failure(wavPathResult.ErrorMessage ?? "Failed to resolve hotkey audio path.", wavPathResult.Exception);
+            var wavPathResult = GetWavPath(entryId);
+            if (wavPathResult.IsFailure)
+                return Result.Failure(wavPathResult.ErrorMessage ?? "Failed to resolve hotkey audio path.", wavPathResult.Exception);
 
-        string wavPath = wavPathResult.Value;
+            wavPath = wavPathResult.Value;
+
+            /* Removes entry and saves the new set */
+            var entries = _repo.Hotkeys.ToList();
+            entries.RemoveAll(e => e.Id == entryId);
+            saveResult = _repo.SaveHotkeys(entries);
+        }
+
+        if (saveResult.IsFailure)
+            return saveResult;
+
         if (File.Exists(wavPath))
         {
-            try {File.Delete(wavPath);} catch { /* Ignore file lock */ }
+            try { File.Delete(wavPath); } catch { /* Ignore file lock */ }
         }
-        
-        /* Removes entry and saves the new set */
-        var entries = _repo.Hotkeys.ToList();
-        entries.RemoveAll(e => e.Id == entryId);
-        _repo.SaveHotkeys(entries);
-        
+
         return Result.Success();
     }
 

@@ -2,7 +2,7 @@ using System.CommandLine;
 using MoonTTS.CLI.Utilities;
 using MoonTTS.Infrastructure.Audio.Linux;
 
-namespace MoonTTS.CLI.commands.Output;
+namespace MoonTTS.CLI.Commands.Output;
 
 public class VirtualMicStatusCommand
 {

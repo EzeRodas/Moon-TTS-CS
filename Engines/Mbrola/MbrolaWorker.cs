@@ -14,7 +14,8 @@ namespace MoonTTS.Engine.Mbrola;
         - SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken) : Task
         - RenderUtterance(string text, string voiceId, float speed, CancellationToken cancellationToken) : byte[]
         - OnSynthCallback(short* wav, int numSamples, IntPtr events) : int
-        - ResamplePcm16Cubic(ReadOnlySpan<short> input, int sourceRate, int targetRate) : byte[]
+        - ResamplePcm16Sinc(ReadOnlySpan<short> input, int sourceRate, int targetRate) : byte[]
+        - Sinc(double x) : double
 */
 
 /* Answers the Moon-TTS engine protocol using eSpeak NG G2P + in-memory MBROLA diphone synthesis */
@@ -32,6 +33,8 @@ public sealed class MbrolaWorker : EngineWorkerBase
     private readonly object _synthLock = new();
     private bool _initialized;
     private bool _modelLoaded;
+    private string? _activeVoiceId;
+    private int _activeNativeRate;
 
     /* Binds the worker to the protocol output stream */
     public MbrolaWorker(Stream output) : base(output)
@@ -66,7 +69,14 @@ public sealed class MbrolaWorker : EngineWorkerBase
 
         if (!string.IsNullOrWhiteSpace(request.ModelDirectory))
         {
-            EspeakMbrolaNative.SetNativeEnvironmentVariable("MOON_MBROLA_DIR", request.ModelDirectory);
+            EspeakMbrolaNative.SetMbrolaDirectory(request.ModelDirectory);
+        }
+
+        /* Force voice reload against the newly configured directory */
+        lock (_synthLock)
+        {
+            _activeVoiceId = null;
+            _activeNativeRate = 0;
         }
 
         /* When the manifest specifies downloadable voice files, verify they exist in ModelDirectory or bundled dir */
@@ -150,19 +160,32 @@ public sealed class MbrolaWorker : EngineWorkerBase
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            int voiceErr = EspeakMbrolaNative.espeak_SetVoiceByName(voiceId);
-            if (voiceErr != EspeakMbrolaNative.EeOk)
+            int nativeRate;
+            if (!string.Equals(_activeVoiceId, voiceId, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException(
-                    $"Failed to activate MBROLA voice '{voiceId}' (espeak error {voiceErr}).");
+                int voiceErr = EspeakMbrolaNative.espeak_SetVoiceByName(voiceId);
+                if (voiceErr != EspeakMbrolaNative.EeOk)
+                {
+                    _activeVoiceId = null;
+                    _activeNativeRate = 0;
+                    throw new InvalidOperationException(
+                        $"Failed to activate MBROLA voice '{voiceId}' (espeak error {voiceErr}).");
+                }
+
+                nativeRate = EspeakMbrolaNative.getFreq_MBR();
+                if (nativeRate <= 0)
+                    nativeRate = OutputSampleRate;
+
+                _activeVoiceId = voiceId;
+                _activeNativeRate = nativeRate;
+            }
+            else
+            {
+                nativeRate = _activeNativeRate > 0 ? _activeNativeRate : OutputSampleRate;
             }
 
             int wpm = Math.Clamp((int)Math.Round(DefaultWpm * speed), MinWpm, MaxWpm);
             EspeakMbrolaNative.espeak_SetParameter(EspeakMbrolaNative.EspeakRate, wpm, 0);
-
-            int nativeRate = EspeakMbrolaNative.getFreq_MBR();
-            if (nativeRate <= 0)
-                nativeRate = OutputSampleRate;
 
             using var buffer = new MemoryStream();
             s_activeBuffer = buffer;
@@ -201,7 +224,7 @@ public sealed class MbrolaWorker : EngineWorkerBase
                 return rawBytes;
 
             ReadOnlySpan<short> samples = MemoryMarshal.Cast<byte, short>(rawBytes.AsSpan());
-            return ResamplePcm16Cubic(samples, nativeRate, OutputSampleRate);
+            return ResamplePcm16Sinc(samples, nativeRate, OutputSampleRate);
         }
     }
 
@@ -228,8 +251,8 @@ public sealed class MbrolaWorker : EngineWorkerBase
         }
     }
 
-    /* Resamples 16-bit mono PCM using 4-tap Catmull-Rom cubic interpolation for reduced aliasing artifacts */
-    internal static byte[] ResamplePcm16Cubic(ReadOnlySpan<short> input, int sourceRate, int targetRate)
+    /* Resamples 16-bit mono PCM using an 8-tap Lanczos-4 windowed-sinc kernel with anti-aliasing cutoff when downsampling */
+    internal static byte[] ResamplePcm16Sinc(ReadOnlySpan<short> input, int sourceRate, int targetRate)
     {
         if (input.IsEmpty || sourceRate <= 0 || targetRate <= 0)
             return Array.Empty<byte>();
@@ -241,29 +264,46 @@ public sealed class MbrolaWorker : EngineWorkerBase
         byte[] outputBytes = new byte[outputSamples * sizeof(short)];
         Span<short> output = MemoryMarshal.Cast<byte, short>(outputBytes.AsSpan());
 
+        const int lobes = 4;
         double step = (double)sourceRate / targetRate;
+        double cutoff = Math.Min(1.0, (double)targetRate / sourceRate);
+        double support = lobes / cutoff;
         int lastIndex = input.Length - 1;
 
         for (int i = 0; i < outputSamples; i++)
         {
             double srcPos = i * step;
-            int idx = (int)srcPos;
-            double t = srcPos - idx;
+            int center = (int)Math.Floor(srcPos);
+            int start = (int)Math.Ceiling(srcPos - support);
+            int end = (int)Math.Floor(srcPos + support);
 
-            double y0 = input[Math.Clamp(idx - 1, 0, lastIndex)];
-            double y1 = input[Math.Clamp(idx, 0, lastIndex)];
-            double y2 = input[Math.Clamp(idx + 1, 0, lastIndex)];
-            double y3 = input[Math.Clamp(idx + 2, 0, lastIndex)];
+            double sum = 0.0;
+            double weightSum = 0.0;
+            for (int j = start; j <= end; j++)
+            {
+                double x = (srcPos - j) * cutoff;
+                if (Math.Abs(x) >= lobes)
+                    continue;
 
-            double a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
-            double a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-            double a2 = -0.5 * y0 + 0.5 * y2;
-            double a3 = y1;
+                double w = Sinc(x) * Sinc(x / lobes);
+                sum += input[Math.Clamp(j, 0, lastIndex)] * w;
+                weightSum += w;
+            }
 
-            double value = ((a0 * t + a1) * t + a2) * t + a3;
+            double value = weightSum != 0.0 ? sum / weightSum : input[Math.Clamp(center, 0, lastIndex)];
             output[i] = (short)Math.Clamp(Math.Round(value), short.MinValue, short.MaxValue);
         }
 
         return outputBytes;
+    }
+
+    /* Normalized sinc function sin(pi*x)/(pi*x) with removable singularity handled at zero */
+    private static double Sinc(double x)
+    {
+        if (Math.Abs(x) < 1e-12)
+            return 1.0;
+
+        double pix = Math.PI * x;
+        return Math.Sin(pix) / pix;
     }
 }

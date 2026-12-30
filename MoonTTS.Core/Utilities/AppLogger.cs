@@ -1,4 +1,5 @@
 using System.Text;
+using System.Threading.Channels;
 
 namespace MoonTTS.Core.Utilities;
 
@@ -8,22 +9,34 @@ namespace MoonTTS.Core.Utilities;
         - Warning(string source, string message) : void
         - Error(string source, string message, Exception? ex) : void
         - WriteEntry(string level, string source, string message, Exception? ex) : void
+        - ResolveLogDirectory() : string
+        - DrainLoopAsync() : Task
+        - AppendLine(string line) : void
         - RotateIfNeeded(string logPath) : void
 */
 
 /* Lightweight, zero-dependency, AOT-safe rotating file logger writing to <ConfigDir>/logs/moontts.log.
-   Ensures diagnostics are preserved even on Windows WinExe builds where Console output is invisible */
+   Uses a bounded channel with a background writer so callers never block on disk I/O, and only caches
+   successful directory resolution so transient failures recover automatically */
 public static class AppLogger
 {
     private const long MaxLogFileBytes = 2 * 1024 * 1024;
     private const int MaxArchivedFiles = 3;
+    private const int QueueCapacity = 512;
     private const string LogFileName = "moontts.log";
 
     private static readonly Lock WriteLock = new();
-    private static readonly Lazy<string> LazyLogDir = new(PathResolver.GetLogsDirectory);
+    private static readonly Channel<string> LogChannel = Channel.CreateBounded<string>(new BoundedChannelOptions(QueueCapacity)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = false
+    });
+    private static readonly Task DrainTask = Task.Run(DrainLoopAsync);
+    private static string? _cachedLogDir;
 
-    /* Returns the directory holding application log files */
-    public static string LogDirectory => LazyLogDir.Value;
+    /* Returns the directory holding application log files, falling back to temp storage if resolution fails */
+    public static string LogDirectory => ResolveLogDirectory();
 
     /* Writes an informational diagnostic entry */
     public static void Info(string source, string message) =>
@@ -37,7 +50,7 @@ public static class AppLogger
     public static void Error(string source, string message, Exception? ex = null) =>
         WriteEntry("ERROR", source, message, ex);
 
-    /* Formats and appends one log entry under a process-local lock, rotating files when the size cap is reached */
+    /* Formats a log entry and enqueues it for non-blocking background persistence */
     private static void WriteEntry(string level, string source, string message, Exception? ex)
     {
         string timestamp = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.fff");
@@ -57,11 +70,56 @@ public static class AppLogger
             try { Console.Error.Write(line); } catch { /* Ignore closed console handles */ }
         }
 
+        _ = LogChannel.Writer.TryWrite(line);
+    }
+
+    /* Returns the cached log directory once resolved, or falls back to a temporary path without caching failure */
+    private static string ResolveLogDirectory()
+    {
+        string? cached = Volatile.Read(ref _cachedLogDir);
+        if (cached != null)
+            return cached;
+
+        try
+        {
+            string resolved = PathResolver.GetLogsDirectory();
+            Volatile.Write(ref _cachedLogDir, resolved);
+            return resolved;
+        }
+        catch
+        {
+            return Path.Combine(Path.GetTempPath(), "MoonTTS", "logs");
+        }
+    }
+
+    /* Drains queued log lines sequentially on a background task */
+    private static async Task DrainLoopAsync()
+    {
+        var reader = LogChannel.Reader;
+        try
+        {
+            while (await reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                while (reader.TryRead(out string? line))
+                {
+                    AppendLine(line);
+                }
+            }
+        }
+        catch
+        {
+            /* Logging must never crash the host application */
+        }
+    }
+
+    /* Appends one formatted line to the active log file, rotating when the size cap is reached */
+    private static void AppendLine(string line)
+    {
         try
         {
             lock (WriteLock)
             {
-                string logDir = LazyLogDir.Value;
+                string logDir = ResolveLogDirectory();
                 Directory.CreateDirectory(logDir);
                 string logPath = Path.Combine(logDir, LogFileName);
 

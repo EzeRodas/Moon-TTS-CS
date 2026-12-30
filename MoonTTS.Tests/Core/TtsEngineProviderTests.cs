@@ -637,13 +637,6 @@ public sealed class TtsEngineProviderTests : IDisposable
             yield break;
         }
 
-        /* Returns an empty synthesis payload */
-        public Task<Result<byte[]>> SynthesizeAsync(
-            string text,
-            float? speedOverride = default,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result<byte[]>.Success(Array.Empty<byte>()));
-
         /* Counts disposal and throws to simulate a failing worker shutdown */
         public void Dispose()
         {

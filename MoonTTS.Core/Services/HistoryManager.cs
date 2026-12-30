@@ -24,6 +24,7 @@ public class HistoryManager
 {
     private readonly IConfigurationRepository _repo;
     private readonly IPathProvider _pathProvider;
+    private readonly Lock _mutationLock = new();
 
     public event Action? OnHistoryChanged;
 
@@ -107,21 +108,13 @@ public class HistoryManager
         Guid newId = Guid.NewGuid();
         string fileName = $"tts_output_{newId}.wav";
         string filePath = Path.Combine(historyDir, fileName);
-        string tempPath = $"{filePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
 
         try
         {
-            Directory.CreateDirectory(historyDir);
-            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, FileOptions.Asynchronous))
-            {
-                await fs.WriteAsync(wavData);
-                await fs.FlushAsync();
-            }
-            File.Move(tempPath, filePath, overwrite: true);
+            await AtomicFileWriter.WriteAtomicAsync(filePath, wavData).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             return Result.Failure($"Failed to save history audio file: {ex.Message}", ex);
         }
 
@@ -137,50 +130,73 @@ public class HistoryManager
             Speed = speed > 0 ? speed : 1.0f
         };
 
-        /* Recovers the list and adds it at the top */
-        var entries = _repo.HistoryEntries.ToList();
-        entries.Insert(0, newEntry);
-
-        /* Enforces limits and deletes old entries */
-        while (entries.Count > AppConstants.MaxHistoryEntries)
+        List<string> obsoletePaths = new();
+        Result saveResult;
+        lock (_mutationLock)
         {
-            var toRemove = entries[^1];
-            entries.RemoveAt(entries.Count - 1);
+            /* Recovers the list and adds it at the top */
+            var entries = _repo.HistoryEntries.ToList();
+            entries.Insert(0, newEntry);
 
-            string oldWavPath = ResolveEntryWavPath(toRemove, historyDir);
+            /* Enforces limits and collects old audio files to remove after persistence succeeds */
+            while (entries.Count > AppConstants.MaxHistoryEntries)
+            {
+                var toRemove = entries[^1];
+                entries.RemoveAt(entries.Count - 1);
+                obsoletePaths.Add(ResolveEntryWavPath(toRemove, historyDir));
+            }
+
+            saveResult = _repo.SaveHistory(entries);
+        }
+
+        if (saveResult.IsFailure)
+        {
+            try { if (File.Exists(filePath)) File.Delete(filePath); } catch { /* Ignore cleanup errors */ }
+            return saveResult;
+        }
+
+        foreach (string oldWavPath in obsoletePaths)
+        {
             if (File.Exists(oldWavPath))
             {
                 try { File.Delete(oldWavPath); } catch { /* Ignores file locks */ }
             }
         }
 
-        _repo.SaveHistory(entries);
         return Result.Success();
     }
 
     /* Removes a specific entry and deletes its WAV file from disk */
     public Result DeleteEntry(Guid id)
     {
-        List<HistoryEntry> entriesList = _repo.HistoryEntries.ToList();
-
-        HistoryEntry? historyEntry = entriesList.FirstOrDefault(h => h.Id == id);
-        if (historyEntry == null)
-            return Result.Failure($"History entry with ID {id} was not found.");
-
-        entriesList.Remove(historyEntry);
-
         var dirResult = _pathProvider.GetHistoryDirectory();
         if (dirResult.IsFailure)
             return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
 
         string historyDir = dirResult.Value;
-        string path = ResolveEntryWavPath(historyEntry, historyDir);
+        string path;
+        Result saveResult;
+        lock (_mutationLock)
+        {
+            List<HistoryEntry> entriesList = _repo.HistoryEntries.ToList();
+
+            HistoryEntry? historyEntry = entriesList.FirstOrDefault(h => h.Id == id);
+            if (historyEntry == null)
+                return Result.Failure($"History entry with ID {id} was not found.");
+
+            entriesList.Remove(historyEntry);
+            path = ResolveEntryWavPath(historyEntry, historyDir);
+            saveResult = _repo.SaveHistory(entriesList);
+        }
+
+        if (saveResult.IsFailure)
+            return saveResult;
+
         if (File.Exists(path))
         {
             try { File.Delete(path); } catch { /* Ignore file lock */ }
         }
 
-        _repo.SaveHistory(entriesList);
         return Result.Success();
     }
 
@@ -192,9 +208,19 @@ public class HistoryManager
             return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve history directory.", dirResult.Exception);
 
         string historyDir = dirResult.Value;
-        List<HistoryEntry> entriesList = _repo.HistoryEntries.ToList();
         try
         {
+            List<HistoryEntry> entriesList;
+            Result saveResult;
+            lock (_mutationLock)
+            {
+                entriesList = _repo.HistoryEntries.ToList();
+                saveResult = _repo.SaveHistory(new List<HistoryEntry>());
+            }
+
+            if (saveResult.IsFailure)
+                return saveResult;
+
             foreach (var historyEntry in entriesList)
             {
                 string path = ResolveEntryWavPath(historyEntry, historyDir);
@@ -204,8 +230,6 @@ public class HistoryManager
                 }
             }
 
-            entriesList.Clear();
-            _repo.SaveHistory(entriesList);
             return Result.Success();
         }
         catch (Exception ex)

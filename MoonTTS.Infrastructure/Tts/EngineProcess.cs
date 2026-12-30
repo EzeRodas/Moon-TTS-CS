@@ -10,6 +10,7 @@ namespace MoonTTS.Infrastructure.Tts;
 
 /* File Structure:
         - Start(EngineDescriptor engine) : EngineProcess
+        - IsDisposed : bool
         - HasExited : bool
         - RequestAsync(
             EngineOpcode opcode,
@@ -36,7 +37,7 @@ namespace MoonTTS.Infrastructure.Tts;
 /* Owns one engine worker process and its binary stdin/stdout channel.
    One exchange runs at a time; a stream that is cancelled or abandoned is drained to its terminal frame so the
    channel never goes out of sync. A worker that stops answering is killed */
-public sealed class EngineProcess : IDisposable
+public sealed partial class EngineProcess : IDisposable
 {
     private static readonly TimeSpan CancelDrainTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(2);
@@ -48,7 +49,10 @@ public sealed class EngineProcess : IDisposable
 
     /* One request/response (or stream) exchange at a time */
     private readonly SemaphoreSlim _exchangeLock = new(1, 1);
-    private bool _disposed;
+    private int _disposed;
+
+    /* Thread-safe flag indicating Dispose has started */
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /* Wraps an already started worker */
     private EngineProcess(Process process, string engineId)
@@ -113,9 +117,11 @@ public sealed class EngineProcess : IDisposable
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         await _exchangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(timeout);
 
@@ -148,7 +154,7 @@ public sealed class EngineProcess : IDisposable
         }
         finally
         {
-            _exchangeLock.Release();
+            try { _exchangeLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -172,12 +178,14 @@ public sealed class EngineProcess : IDisposable
         ReadOnlyMemory<byte> payload,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         await _exchangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         bool reachedTerminalFrame = false;
         Task<EngineFrame?>? pendingRead = null;
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             await WriteAsync(opcode, payload, CancellationToken.None).ConfigureAwait(false);
 
             while (true)
@@ -218,7 +226,7 @@ public sealed class EngineProcess : IDisposable
         {
             if (!reachedTerminalFrame)
                 await AbortStreamAsync(pendingRead).ConfigureAwait(false);
-            _exchangeLock.Release();
+            try { _exchangeLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -311,43 +319,61 @@ public sealed class EngineProcess : IDisposable
     /* Sends a best-effort Shutdown frame, closes stdin, and kills the worker if it does not exit promptly */
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
 
+        bool lockAcquired = false;
         try
         {
-            if (!HasExited)
+            lockAcquired = _exchangeLock.Wait(300);
+            if (lockAcquired)
             {
-                try
+                if (!HasExited)
                 {
-                    using var shutdownCts = new CancellationTokenSource(300);
-                    EngineIpcProtocol.WriteFrameAsync(_input, EngineOpcode.Shutdown, ReadOnlyMemory<byte>.Empty, shutdownCts.Token)
-                        .AsTask()
-                        .Wait(300);
+                    try
+                    {
+                        using var shutdownCts = new CancellationTokenSource(300);
+                        EngineIpcProtocol.WriteFrameAsync(_input, EngineOpcode.Shutdown, ReadOnlyMemory<byte>.Empty, shutdownCts.Token)
+                            .AsTask()
+                            .Wait(300);
+                    }
+                    catch
+                    {
+                        /* Worker may already be exiting or pipe closed */
+                    }
                 }
-                catch
-                {
-                    /* Worker may already be exiting or pipe closed */
-                }
-            }
 
-            _input.Dispose();
-            if (!_process.WaitForExit(ShutdownTimeout))
+                try { _input.Dispose(); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                if (!_process.WaitForExit(ShutdownTimeout))
+                    Kill();
+            }
+            else
+            {
+                /* Active exchange is holding the lock; kill immediately instead of racing on _input */
                 Kill();
+                try { _input.Dispose(); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+            }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
         {
             Kill();
         }
         finally
         {
-            _process.Dispose();
-            _exchangeLock.Dispose();
+            if (lockAcquired)
+            {
+                try { _exchangeLock.Release(); } catch (ObjectDisposedException) { }
+            }
+
+            try { _process.Dispose(); } catch (InvalidOperationException) { }
+
+            if (lockAcquired)
+                _exchangeLock.Dispose();
         }
     }
 
     /* Process-wide Windows Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE */
-    private static unsafe class WindowsJobObject
+    private static unsafe partial class WindowsJobObject
     {
         private const int JobObjectExtendedLimitInformation = 9;
         private const uint JobObjectLimitKillOnJobClose = 0x2000;
@@ -443,20 +469,23 @@ public sealed class EngineProcess : IDisposable
             public nuint PeakJobMemoryUsed;
         }
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-        private static extern nint CreateJobObjectW(nint lpJobAttributes, string? lpName);
+        [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        private static partial nint CreateJobObjectW(nint lpJobAttributes, string? lpName);
 
-        [DllImport("kernel32.dll")]
-        private static extern bool SetInformationJobObject(
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetInformationJobObject(
             nint hJob,
             int jobObjectInfoClass,
             void* lpJobObjectInfo,
             uint cbJobObjectInfoLength);
 
-        [DllImport("kernel32.dll")]
-        private static extern bool AssignProcessToJobObject(nint hJob, nint hProcess);
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool AssignProcessToJobObject(nint hJob, nint hProcess);
 
-        [DllImport("kernel32.dll")]
-        private static extern bool CloseHandle(nint hObject);
+        [LibraryImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CloseHandle(nint hObject);
     }
 }

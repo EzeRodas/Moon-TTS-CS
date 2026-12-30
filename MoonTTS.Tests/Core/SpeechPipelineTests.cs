@@ -434,19 +434,20 @@ public sealed class SpeechPipelineTests : IDisposable
         // Act
         Succeeded(await SpeakAsync(ShortText, overrideOptions));
         var entry = Assert.Single(_repo.HistoryEntries);
+        int streamedAfterFirst = _player.StreamedChunks.Count;
 
         Succeeded(await SpeakAsync(ShortText, overrideOptions));
         int synthCountAfterMatch = _engine.SynthesizedTexts.Count;
-        int replayCountAfterMatch = _player.PlayPcmCalls.Count;
+        int replayChunksAfterMatch = _player.StreamedChunks.Count - streamedAfterFirst;
 
         Succeeded(await SpeakAsync(ShortText, new SpeechOptions { Speed = 1.0f }));
 
         // Assert
         Assert.Equal(1.5f, entry.Speed);
         Assert.Equal(1, synthCountAfterMatch);
-        Assert.Equal(1, replayCountAfterMatch);
+        Assert.Equal(1, replayChunksAfterMatch);
         Assert.Equal(2, _engine.SynthesizedTexts.Count);
-        Assert.Single(_player.PlayPcmCalls);
+        Assert.Empty(_player.PlayPcmCalls);
     }
 
     /* Verifies device ids are nulled when their output is disabled and volumes come from AppConfig */
@@ -684,11 +685,10 @@ public sealed class SpeechPipelineTests : IDisposable
 
         // Assert
         Assert.Equal(synthesizedBefore, _engine.SynthesizedTexts.Count);
-        Assert.Equal(streamedBefore, _player.StreamedChunks.Count);
-        Assert.True(_player.PlayPcmCalls.TryPeek(out var call));
-        Assert.Single(_player.PlayPcmCalls);
-        Assert.Equal(new byte[] { 1, 2, 3, 4 }, call.Pcm);
-        Assert.Equal(format, call.Format);
+        Assert.Equal(streamedBefore + 1, _player.StreamedChunks.Count);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, _player.StreamedChunks.Last());
+        Assert.Equal(format, _player.LastStreamFormat);
+        Assert.Empty(_player.PlayPcmCalls);
         Assert.Equal(4, replay.TotalPcmBytes);
         Assert.Equal(format.GetDuration(4), replay.AudioDuration);
         Assert.Single(_repo.HistoryEntries);
@@ -700,7 +700,7 @@ public sealed class SpeechPipelineTests : IDisposable
     {
         // Arrange
         Succeeded(await SpeakAsync(ShortText));
-        _player.OnPlayPcmAsync = (_, _, _) => Task.FromResult(Result.Failure("replay failed"));
+        _player.OnStreamPcmAsync = (_, _, _) => Task.FromResult(Result.Failure("replay failed"));
 
         // Act
         var result = await SpeakAsync(ShortText);
@@ -717,7 +717,7 @@ public sealed class SpeechPipelineTests : IDisposable
     {
         // Arrange
         Succeeded(await SpeakAsync(ShortText));
-        _player.OnPlayPcmAsync = (_, _, _) => Task.FromResult(Result.Failure((string)null!));
+        _player.OnStreamPcmAsync = (_, _, _) => Task.FromResult(Result.Failure((string)null!));
 
         // Act
         var result = await SpeakAsync(ShortText);
@@ -735,7 +735,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Arrange
         Succeeded(await SpeakAsync(ShortText));
         using var cts = new CancellationTokenSource();
-        _player.OnPlayPcmAsync = (_, _, _) =>
+        _player.OnStreamPcmAsync = (_, _, _) =>
         {
             cts.Cancel();
             return Task.FromResult(Result.Success());
@@ -758,7 +758,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Arrange
         Succeeded(await SpeakAsync(ShortText));
         using var cts = new CancellationTokenSource();
-        _player.OnPlayPcmAsync = (_, _, ct) =>
+        _player.OnStreamPcmAsync = (_, _, ct) =>
         {
             cts.Cancel();
             ct.ThrowIfCancellationRequested();
@@ -1358,10 +1358,12 @@ public sealed class SpeechPipelineTests : IDisposable
         _repo.AppConfig.PrimaryVolume = 55;
         _repo.AppConfig.MonitorVolume = 45;
         bool speakingWhilePlaying = false;
-        _player.OnPlayPcmAsync = (_, _, _) =>
+        _player.OnStreamPcmAsync = async (chunks, _, ct) =>
         {
             speakingWhilePlaying = _pipeline.IsSpeaking;
-            return Task.FromResult(Result.Success());
+            await foreach (var chunk in chunks.WithCancellation(ct))
+                _player.StreamedChunks.Enqueue(chunk.ToArray());
+            return Result.Success();
         };
 
         // Act
@@ -1371,10 +1373,9 @@ public sealed class SpeechPipelineTests : IDisposable
         Assert.True(result.IsSuccess, result.ErrorMessage);
         Assert.Equal(format.GetDuration(pcm.Length), result.Value.Duration);
         Assert.Equal(pcm.Length, result.Value.PcmBytes);
-        Assert.True(_player.PlayPcmCalls.TryPeek(out var call));
-        Assert.Single(_player.PlayPcmCalls);
-        Assert.Equal(pcm, call.Pcm);
-        Assert.Equal(format, call.Format);
+        Assert.Equal(pcm, _player.StreamedChunks.SelectMany(c => c).ToArray());
+        Assert.Equal(format, _player.LastStreamFormat);
+        Assert.Empty(_player.PlayPcmCalls);
         Assert.Equal("dev-primary", _player.LastPrimaryDeviceId);
         Assert.Null(_player.LastMonitorDeviceId);
         Assert.Equal(55, _player.LastPrimaryVolume);
@@ -1394,7 +1395,7 @@ public sealed class SpeechPipelineTests : IDisposable
         Assert.True(_pipeline.IsPaused);
         bool pausedWhilePlayingWav = true;
         bool speakingWhilePlayingWav = false;
-        _player.OnPlayPcmAsync = (_, _, _) =>
+        _player.OnStreamPcmAsync = (_, _, _) =>
         {
             pausedWhilePlayingWav = _pipeline.IsPaused;
             speakingWhilePlayingWav = _pipeline.IsSpeaking;
@@ -1421,7 +1422,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Arrange
         string path = WriteWavFile("cancel_oce.wav", new byte[] { 1, 2, 3, 4 }, new AudioFormat(24000, 1, 16));
         using var cts = new CancellationTokenSource();
-        _player.OnPlayPcmAsync = (_, _, ct) =>
+        _player.OnStreamPcmAsync = (_, _, ct) =>
         {
             cts.Cancel();
             ct.ThrowIfCancellationRequested();
@@ -1445,7 +1446,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Arrange
         string path = WriteWavFile("cancel_ret.wav", new byte[] { 1, 2, 3, 4 }, new AudioFormat(24000, 1, 16));
         using var cts = new CancellationTokenSource();
-        _player.OnPlayPcmAsync = (_, _, _) =>
+        _player.OnStreamPcmAsync = (_, _, _) =>
         {
             cts.Cancel();
             return Task.FromResult(Result.Success());
@@ -1467,7 +1468,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Arrange
         string path = WriteWavFile("throw.wav", new byte[] { 1, 2, 3, 4 }, new AudioFormat(24000, 1, 16));
         var boom = new InvalidOperationException("wav boom");
-        _player.OnPlayPcmAsync = (_, _, _) => throw boom;
+        _player.OnStreamPcmAsync = (_, _, _) => throw boom;
 
         // Act
         var result = await _pipeline.PlayWavFileWithInfoAsync(path).WaitAsync(TestTimeout);
@@ -1504,8 +1505,7 @@ public sealed class SpeechPipelineTests : IDisposable
         // Assert
         Assert.True(result.IsSuccess, result.ErrorMessage);
         Assert.Equal(expectedPcm.Length, result.Value.PcmBytes);
-        Assert.True(_player.PlayPcmCalls.TryPeek(out var call));
-        Assert.Equal(expectedPcm, call.Pcm);
+        Assert.Equal(expectedPcm, _player.StreamedChunks.SelectMany(c => c).ToArray());
     }
 
     /* Verifies the plain overload maps a successful playback to Result.Success and ends the session */
@@ -1522,7 +1522,8 @@ public sealed class SpeechPipelineTests : IDisposable
 
         // Assert
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.Single(_player.PlayPcmCalls);
+        Assert.NotEmpty(_player.StreamedChunks);
+        Assert.Empty(_player.PlayPcmCalls);
         Assert.Equal(new[] { true, false }, states.ToArray());
     }
 
@@ -1532,7 +1533,7 @@ public sealed class SpeechPipelineTests : IDisposable
     {
         // Arrange
         string path = WriteWavFile("fail.wav", new byte[] { 5, 6, 7, 8 }, new AudioFormat(24000, 1, 16));
-        _player.OnPlayPcmAsync = (_, _, _) => Task.FromResult(Result.Failure("device busy"));
+        _player.OnStreamPcmAsync = (_, _, _) => Task.FromResult(Result.Failure("device busy"));
 
         // Act
         var result = await _pipeline.PlayWavFileAsync(path).WaitAsync(TestTimeout);
@@ -1581,10 +1582,64 @@ public sealed class SpeechPipelineTests : IDisposable
 
         // Assert
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.True(_player.PlayPcmCalls.TryPeek(out var call));
-        Assert.Equal(payload, call.Pcm);
-        Assert.Equal(format, call.Format);
+        Assert.Equal(payload, _player.StreamedChunks.SelectMany(c => c).ToArray());
+        Assert.Equal(format, _player.LastStreamFormat);
         Assert.Equal(payload.Length, result.Value.PcmBytes);
+    }
+
+    /* Verifies large WAV files stream in multiple frame-aligned chunks capped at 64 KiB */
+    [Fact]
+    public async Task PlayWavFileWithInfoAsync_WithLargeWav_StreamsInFrameAlignedChunks()
+    {
+        // Arrange
+        var format = new AudioFormat(24000, 2, 16); /* FrameSize = 4 */
+        int totalBytes = (140 * 1024) + 12; /* >128 KiB, divisible by FrameSize */
+        byte[] pcm = Enumerable.Range(0, totalBytes).Select(i => (byte)(i & 0xFF)).ToArray();
+        string path = WriteWavFile("large.wav", pcm, format);
+
+        // Act
+        var result = await _pipeline.PlayWavFileWithInfoAsync(path).WaitAsync(TestTimeout);
+
+        // Assert
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(totalBytes, result.Value.PcmBytes);
+        Assert.True(_player.StreamedChunks.Count >= 3);
+        Assert.All(_player.StreamedChunks, chunk =>
+        {
+            Assert.True(chunk.Length <= 64 * 1024);
+            Assert.Equal(0, chunk.Length % format.FrameSize);
+        });
+        Assert.Equal(pcm, _player.StreamedChunks.SelectMany(c => c).ToArray());
+    }
+
+    /* Verifies history records the ActiveModel and ActiveVoice snapshotted before synthesis even if mutated mid-flight */
+    [Fact]
+    public async Task SpeakAsync_WhenModelOrVoiceChangesMidSynthesis_SnapshotsOriginalForHistory()
+    {
+        // Arrange
+        var originalModel = new ModelId("kokoro", "v1.0");
+        _repo.AppConfig.ActiveModel = originalModel;
+        _engine.ActiveVoice = "original_voice";
+        _engine.OnSynthesizeStreamAsync = (_, _, ct) =>
+        {
+            async IAsyncEnumerable<ReadOnlyMemory<byte>> MutateMidFlight()
+            {
+                await Task.Yield();
+                ct.ThrowIfCancellationRequested();
+                _repo.AppConfig.ActiveModel = new ModelId("other", "v2.0");
+                _engine.ActiveVoice = "mutated_voice";
+                yield return new byte[] { 1, 2, 3, 4 };
+            }
+            return MutateMidFlight();
+        };
+
+        // Act
+        Succeeded(await SpeakAsync(ShortText));
+
+        // Assert
+        var entry = Assert.Single(_repo.HistoryEntries);
+        Assert.Equal(originalModel, entry.Model);
+        Assert.Equal("original_voice", entry.Voice);
     }
 
     /* Verifies a superseded SpeakAsync session does not overwrite the incoming session's ActiveVoice in finally */

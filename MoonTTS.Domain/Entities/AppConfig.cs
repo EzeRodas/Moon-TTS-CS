@@ -2,6 +2,11 @@ using MoonTTS.Domain.ValueObjects;
 
 namespace MoonTTS.Domain.Entities;
 
+/* File Structure:
+        - AppConfig (Class)
+            - Clone() : AppConfig
+*/
+
 public class AppConfig
 {
     public string? CustomModelsDirectory { get; set; }
@@ -37,4 +42,29 @@ public class AppConfig
 
     /* UI display language code (e.g. "en", "es") */
     public string Language { get; set; } = "en";
+
+    /* Creates a shallow copy of this configuration so callers cannot mutate shared repository state */
+    public AppConfig Clone() => new()
+    {
+        CustomModelsDirectory = CustomModelsDirectory,
+        ActiveModel = ActiveModel,
+        AlwaysOnTop = AlwaysOnTop,
+        HideOnSynth = HideOnSynth,
+        QueueSpeech = QueueSpeech,
+        OpenOnStartup = OpenOnStartup,
+        DefaultMonitor = DefaultMonitor,
+        RememberPosition = RememberPosition,
+        PosX = PosX,
+        PosY = PosY,
+        ToggleAppHotkey = ToggleAppHotkey,
+        CreateMicOnStartup = CreateMicOnStartup,
+        EnablePrimaryPlayback = EnablePrimaryPlayback,
+        PrimaryAudioDeviceId = PrimaryAudioDeviceId,
+        PrimaryVolume = PrimaryVolume,
+        EnableMonitorPlayback = EnableMonitorPlayback,
+        MonitorAudioDeviceId = MonitorAudioDeviceId,
+        MonitorVolume = MonitorVolume,
+        SaveHistory = SaveHistory,
+        Language = Language
+    };
 }

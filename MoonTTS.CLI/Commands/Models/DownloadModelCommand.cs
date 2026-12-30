@@ -4,12 +4,18 @@ using MoonTTS.CLI.Utilities;
 using MoonTTS.Core.Services;
 using MoonTTS.Domain.Interfaces;
 
-namespace MoonTTS.CLI.commands;
+namespace MoonTTS.CLI.Commands;
 
-/* Downloads model files from HuggingFace with terminal progress */
+/* File Structure:
+        - DownloadModelCommand (Class)
+            - Build(IServiceProvider services) : Command
+            - SyncTerminalProgress (Nested Class)
+*/
 
+/* Downloads model files from HuggingFace with ordered, lock-guarded terminal progress */
 public static class DownloadModelCommand
 {
+    /* Constructs the 'model download' CLI command */
     public static Command Build(IServiceProvider services)
     {
         var command = new Command("download", "Downloads the selected model files.");
@@ -41,10 +47,7 @@ public static class DownloadModelCommand
 
             Terminal.Info($"Downloading model files for '{modelId}'...");
 
-            var progress = new Progress<double>(percent =>
-            {
-                Terminal.RenderProgressBar($"Downloading {modelId}", (int)Math.Round(percent));
-            });
+            var progress = new SyncTerminalProgress($"Downloading {modelId}");
 
             var result = await downloadManager.DownloadModelAsync(modelId, progress, cancellationToken);
             if (result.IsFailure)
@@ -58,5 +61,26 @@ public static class DownloadModelCommand
         });
 
         return command;
+    }
+
+    /* Synchronous lock-guarded IProgress<double> avoiding ThreadPool flooding and out-of-order terminal writes */
+    private sealed class SyncTerminalProgress(string prefix) : IProgress<double>
+    {
+        private readonly Lock _renderLock = new();
+        private int _lastPercent = -1;
+
+        /* Renders integer percentage milestones once in order */
+        public void Report(double value)
+        {
+            int percent = Math.Clamp((int)Math.Round(value), 0, 100);
+            lock (_renderLock)
+            {
+                if (percent == _lastPercent && percent is > 0 and < 100)
+                    return;
+
+                _lastPercent = percent;
+                Terminal.RenderProgressBar(prefix, percent);
+            }
+        }
     }
 }

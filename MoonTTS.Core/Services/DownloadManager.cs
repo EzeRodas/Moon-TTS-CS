@@ -115,24 +115,32 @@ public class DownloadManager
 
         bool anyDeleted = false;
 
-        /* Checks that the file to be deleted is not required by any other model
-           (Ex. many models might share the same voice file, so unless all of them are deleted, it'll keep that
-           shared file) */
+        /* Pre-compute files shared with other downloaded models of the same engine so we only scan once */
         try
         {
+            StringComparer comparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            var sharedFiles = new HashSet<string>(comparer);
+
+            foreach (var other in _modelRegistry.GetAvailableModels())
+            {
+                if (other.Id == modelId || other.Id.EngineId != modelId.EngineId)
+                    continue;
+
+                if (!IsModelDownloaded(other.Id))
+                    continue;
+
+                foreach (string otherFile in other.DownloadFiles.Keys)
+                    sharedFiles.Add(otherFile);
+            }
+
             foreach (string fileName in metadata.DownloadFiles.Keys)
             {
                 if (!TryResolveSafeFilePath(modelsDir, fileName, out string filePath) || !File.Exists(filePath))
                     continue;
 
-                /* Filters to see if the other models share that key within their registry */
-                bool isSharedWithDownloadedModel = _modelRegistry
-                    .GetAvailableModels()
-                    .Where(m => m.Id != modelId && m.Id.EngineId == modelId.EngineId)
-                    .Where(m => IsModelDownloaded(m.Id))
-                    .Any(m => m.DownloadFiles.ContainsKey(fileName));
-
-                if (!isSharedWithDownloadedModel)
+                if (!sharedFiles.Contains(fileName))
                 {
                     File.Delete(filePath);
                     anyDeleted = true;

@@ -1,6 +1,6 @@
 # MoonTTS.CLI
 
-> **Project / Scope:** `MoonTTS.CLI` (Native AOT executable `mtts`, `net10.0`) — 28 source/project files
+> **Project / Scope:** `MoonTTS.CLI` (Native AOT executable `mtts`, `net10.0`) — 21 source/project files (`MoonTTS.CLI.Commands*` namespace)
 > **Target Doc:** `docs/modules/cli.md`
 > **Inbound Consumers:** Terminal users, shell scripts, and the daemon auto-spawn flow (invoking hidden `mtts daemon run`); `InternalsVisibleTo` exposes internals to `MoonTTS.Tests`
 > **Outbound Dependencies:** [domain.md](domain.md), [core/speech-and-engine.md](core/speech-and-engine.md), [core/managers-and-utilities.md](core/managers-and-utilities.md), [infrastructure/audio.md](infrastructure/audio.md), [infrastructure/daemon.md](infrastructure/daemon.md), [infrastructure/engine-host.md](infrastructure/engine-host.md), [infrastructure/persistence.md](infrastructure/persistence.md)
@@ -32,7 +32,7 @@
 | [`MoonTTS.CLI/MoonTTS.CLI.csproj`](../../MoonTTS.CLI/MoonTTS.CLI.csproj) | Project manifest (`Exe`, `net10.0`, `AssemblyName=mtts`, `PublishAot=true`, `InvariantGlobalization=false`, `StackTraceSupport=true`) | References `System.CommandLine` `2.0.12`, `Microsoft.Extensions.DependencyInjection` `9.0.2`, `InternalsVisibleTo("MoonTTS.Tests")` |
 | [`MoonTTS.CLI/Program.cs`](../../MoonTTS.CLI/Program.cs) | `Program` (`Main`, `ConfigureServices`, `BuildRootCommand`) | Root command `mtts` with branches: `play`, `pause`, `stop`, `model`, `voice`, `output`, `mic` (Linux only), `daemon` |
 | [`MoonTTS.CLI/Utilities/Terminal.cs`](../../MoonTTS.CLI/Utilities/Terminal.cs) | `Terminal` (`Info`, `Success`, `Warning`, `Error`, `Muted`, `Table`, `RenderProgressBar`, `Confirm`) | Terminal UI utility (not a command) |
-| [`MoonTTS.CLI/Commands/Playback/PlayCommand.cs`](../../MoonTTS.CLI/Commands/Playback/PlayCommand.cs) | `PlayCommand` (`Build`, `ExecuteAsync`, `ListenForControlCommandsAsync`) | `mtts play <text>` — options: `-v`/`--volume <int?>`, `-p`/`--primary-volume <int?>`, `-m`/`--monitor-volume <int?>`, `-s`/`--speed <float?>`, `-o`/`--output <string?>` |
+| [`MoonTTS.CLI/Commands/Playback/PlayCommand.cs`](../../MoonTTS.CLI/Commands/Playback/PlayCommand.cs) | `PlayCommand` (`Build`, `ExecuteAsync`, `ListenForControlCommandsAsync`) | `mtts play [text]` (accepts omitted text when `stdin` is redirected, or explicit `"-"`) — options: `-v`/`--volume <int?>`, `-p`/`--primary-volume <int?>`, `-m`/`--monitor-volume <int?>`, `-s`/`--speed <float?>`, `-o`/`--output <string?>` (preserved even when both outputs are disabled) |
 | [`MoonTTS.CLI/Commands/Playback/PauseCommand.cs`](../../MoonTTS.CLI/Commands/Playback/PauseCommand.cs) | `PauseCommand` (`Build`, `SendPauseAsync`) | `mtts pause` (no args/options) |
 | [`MoonTTS.CLI/Commands/Playback/StopCommand.cs`](../../MoonTTS.CLI/Commands/Playback/StopCommand.cs) | `StopCommand` (`Build`, `SendStopAsync`) | `mtts stop` (no args/options) |
 | [`MoonTTS.CLI/Commands/Models/ListModelsCommand.cs`](../../MoonTTS.CLI/Commands/Models/ListModelsCommand.cs) | `ListModelsCommand` (`Build`) | `mtts model list` |
@@ -45,26 +45,19 @@
 | [`MoonTTS.CLI/Commands/Output/ListOutputsCommand.cs`](../../MoonTTS.CLI/Commands/Output/ListOutputsCommand.cs) | `ListOutputsCommand` (`Build`) | `mtts output list` |
 | [`MoonTTS.CLI/Commands/Output/VirtualMicCreateCommand.cs`](../../MoonTTS.CLI/Commands/Output/VirtualMicCreateCommand.cs) | `VirtualMicCreateCommand` (`Build`) | `mtts mic create` (Linux only) |
 | [`MoonTTS.CLI/Commands/Output/VirtualMicStatusCommand.cs`](../../MoonTTS.CLI/Commands/Output/VirtualMicStatusCommand.cs) | `VirtualMicStatusCommand` (`Build`) | `mtts mic status` (Linux only) |
-| [`MoonTTS.CLI/Commands/Output/Main/SetMainOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Main/SetMainOutputCommand.cs) | `SetMainOutputCommand` (`Build`) | `mtts output main set <device>` |
-| [`MoonTTS.CLI/Commands/Output/Main/EnableMainOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Main/EnableMainOutputCommand.cs) | `EnableMainOutputCommand` (`Build`) | `mtts output main enable` |
-| [`MoonTTS.CLI/Commands/Output/Main/DisableMainOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Main/DisableMainOutputCommand.cs) | `DisableMainOutputCommand` (`Build`) | `mtts output main disable` |
-| [`MoonTTS.CLI/Commands/Output/Main/SetMainVolumeCommand.cs`](../../MoonTTS.CLI/Commands/Output/Main/SetMainVolumeCommand.cs) | `SetMainVolumeCommand` (`Build`) | `mtts output main vol [level]` (`ZeroOrOne`; omits to display current volume, clamps to `0..100`) |
-| [`MoonTTS.CLI/Commands/Output/Monitor/SetMonitorOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Monitor/SetMonitorOutputCommand.cs) | `SetMonitorOutputCommand` (`Build`) | `mtts output monitor set <device>` |
-| [`MoonTTS.CLI/Commands/Output/Monitor/EnableMonitorOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Monitor/EnableMonitorOutputCommand.cs) | `EnableMonitorOutputCommand` (`Build`) | `mtts output monitor enable` |
-| [`MoonTTS.CLI/Commands/Output/Monitor/DisableMonitorOutputCommand.cs`](../../MoonTTS.CLI/Commands/Output/Monitor/DisableMonitorOutputCommand.cs) | `DisableMonitorOutputCommand` (`Build`) | `mtts output monitor disable` |
-| [`MoonTTS.CLI/Commands/Output/Monitor/SetMonitorVolumeCommand.cs`](../../MoonTTS.CLI/Commands/Output/Monitor/SetMonitorVolumeCommand.cs) | `SetMonitorVolumeCommand` (`Build`) | `mtts output monitor vol [level]` (`ZeroOrOne`; omits to display current volume, clamps to `0..100`) |
+| [`MoonTTS.CLI/Commands/Output/OutputChannelCommandBuilder.cs`](../../MoonTTS.CLI/Commands/Output/OutputChannelCommandBuilder.cs) | `OutputChannelCommandBuilder` (`BuildMain`, `BuildMonitor`) | Parameterized builder replacing the 8 former `Commands/Output/{Main,Monitor}/*.cs` files for `mtts output {main,monitor} {set <device>, enable, disable, vol [level]}` |
 | [`MoonTTS.CLI/Commands/Daemon/DaemonStartCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonStartCommand.cs) | `DaemonStartCommand` (`Build`) | `mtts daemon start` |
 | [`MoonTTS.CLI/Commands/Daemon/DaemonKillCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonKillCommand.cs) | `DaemonKillCommand` (`Build`) | `mtts daemon kill` |
-| [`MoonTTS.CLI/Commands/Daemon/DaemonStatusCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonStatusCommand.cs) | `DaemonStatusCommand` (`Build`) | `mtts daemon status` |
-| [`MoonTTS.CLI/Commands/Daemon/DaemonRunCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonRunCommand.cs) | `DaemonRunCommand` (`Build`) | `mtts daemon run` (`Hidden = true`; internal background daemon loop) |
+| [`MoonTTS.CLI/Commands/Daemon/DaemonStatusCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonStatusCommand.cs) | `DaemonStatusCommand` (`Build`) | `mtts daemon status` (exits `1` when stopped) |
+| [`MoonTTS.CLI/Commands/Daemon/DaemonRunCommand.cs`](../../MoonTTS.CLI/Commands/Daemon/DaemonRunCommand.cs) | `DaemonRunCommand` (`Build`) | `mtts daemon run` (`Hidden = true`; user-scoped mutex + background daemon loop) |
 
 ---
 
 ## 3. Data & Control Flow
 
 ### DI Setup & Command Tree
-1. `Program.Main` creates a `ServiceCollection`, registers singletons via `ConfigureServices`, builds the `ServiceProvider`, and eagerly resolves `IConfigurationRepository` so `JsonConfigurationRepository` loads configuration on startup.
-2. `ConfigureServices` registers: `IAudioPlayer` (via `AudioPlayerManager.Create()`), `IPathProvider`, `IConfigurationRepository`, `SettingsManager`, `IModelRegistry` (`EngineCatalog`), `EngineVoiceStore`, `IModelDownloader` (`HttpModelDownloader`), `DownloadManager`, `HistoryManager`, `DictionaryManager`, a configured `HttpClient` (`ConnectTimeout = 15s`, `PooledConnectionLifetime = 2m`, `Timeout = InfiniteTimeSpan`), `DaemonClient`, `DaemonServer`, `ITtsEngineFactory`, `ITtsEngineProvider`, and `ISpeechPipeline`.
+1. `Program.Main` creates a `ServiceCollection`, registers shared core singletons via `services.AddMoonTtsCoreServices()` (`MoonTTS.Infrastructure.ServiceCollectionExtensions`) plus CLI-specific services, and builds the `ServiceProvider` without eager startup repository I/O.
+2. `AddMoonTtsCoreServices()` + `ConfigureServices` register: `IAudioPlayer`, `IPathProvider`, `IConfigurationRepository`, `SettingsManager`, `IModelRegistry` (`EngineCatalog`), `EngineVoiceStore`, `IModelDownloader` (`HttpModelDownloader`), `DownloadManager`, `HistoryManager`, `DictionaryManager`, `HttpClient` (`ConnectTimeout = 15s`, `PooledConnectionLifetime = 2m`, `Timeout = InfiniteTimeSpan`), `DaemonClient`, `DaemonServer`, `ITtsEngineFactory`, `ITtsEngineProvider`, and `ISpeechPipeline`.
 3. `BuildRootCommand` assembles the `System.CommandLine` tree (`play`, `pause`, `stop`, `model`, `voice`, `output` with `main`/`monitor` sub-branches, Linux-guarded `mic`, and `daemon`).
 4. `rootCommand.Parse(args).InvokeAsync()` dispatches the matched command action and returns its exit code.
 
@@ -82,14 +75,14 @@
 - **`StopCommand`:** attempts the same `200ms` pipe connect and sends `"stop"`, which stops `pipeline` or `audioPlayer` and cancels `playbackCts`. Independently checks `daemonClient.IsRunningAsync(150)` and calls `daemonClient.StopSynthesisAsync(ct)`. Succeeds (`0`) if either stopped playback or daemon synthesis.
 
 ### Model, Voice, Output & Virtual Mic Commands
-- **Models:** `ListModelsCommand` reads `DownloadManager.GetAvailableModels()` and `IsModelDownloaded` and renders a 7-column table. `SetModelCommand` validates model existence via `IModelRegistry.FindModel`, ensures it is downloaded, then calls `ITtsEngineProvider.SwitchModelAsync`. `DownloadModelCommand` streams download progress via `Progress<double>` into `Terminal.RenderProgressBar`. `DeleteModelCommand` prompts via `Terminal.Confirm` (unless `-s`/`--skip` is passed), switches active model to `ModelId.Unselected` if deleting the active model, and calls `DownloadManager.DeleteModel`.
-- **Voices:** `ListVoicesCommand` obtains the active engine via `ITtsEngineProvider.GetEngineAsync`, verifies `engine.IsAvailable`, optionally filters by ID/name/language (case-insensitive), and renders a 4-column table. `SetVoiceCommand` resolves the voice ID case-insensitively and assigns `engine.ActiveVoice`.
-- **Outputs:** `ListOutputsCommand` queries `IAudioPlayer.GetAvailableDevices()` and annotates each row as `main`, `monitor`, `main, monitor`, or `-`. `SetMainOutputCommand`/`SetMonitorOutputCommand` resolve the target via `DeviceFinder.FindDevice` and persist via `SettingsManager.SaveAppConfig`. Enable/disable commands toggle `EnablePrimaryPlayback`/`EnableMonitorPlayback`. Volume commands clamp input to `0..100` when supplied, or print the current value when omitted.
+- **Models:** `ListModelsCommand` reads `DownloadManager.GetAvailableModels()` and `IsModelDownloaded` and renders a 7-column table. `SetModelCommand` validates model existence via `IModelRegistry.FindModel`, ensures it is downloaded, and persists `ActiveModel` directly via `SettingsManager.SaveAppConfig` (no worker spawn). `DownloadModelCommand` streams download progress via lock-guarded synchronous `SyncTerminalProgress : IProgress<double>` into `Terminal.RenderProgressBar`. `DeleteModelCommand` prompts via `Terminal.Confirm` (unless `-s`/`--skip` is passed), switches active model to `ModelId.Unselected` if deleting the active model, and calls `DownloadManager.DeleteModel`.
+- **Voices:** `ListVoicesCommand` and `SetVoiceCommand` check `EngineVoiceStore.TryGetVoices` first (editing `EngineConfig` JSON directly without spawning a worker), falling back to `ITtsEngineProvider.GetEngineAsync` only when the model's voices are uncached.
+- **Outputs:** `ListOutputsCommand` queries `IAudioPlayer.GetAvailableDevices()` and annotates each row as `main`, `monitor`, `main, monitor`, or `-`. `OutputChannelCommandBuilder` constructs the `main` and `monitor` subtrees (`set`, `enable`, `disable`, `vol`), resolving devices via `DeviceFinder.FindDevice` and persisting via `SettingsManager.SaveAppConfig`.
 - **Virtual Mic (Linux only):** `VirtualMicCreateCommand` checks `LinuxVirtualMicService.Exists()` (returning `1` if already active) and calls `LinuxVirtualMicService.EnsureCreated()`. `VirtualMicStatusCommand` prints active/inactive status.
-- **Daemon:** `DaemonStartCommand` checks `IsRunningAsync()`, calls `EnsureRunningAsync()`, and re-checks `IsRunningAsync()`. `DaemonKillCommand` calls `KillDaemonAsync`. `DaemonStatusCommand` displays `RUNNING`, active model, and remaining idle time (`Xm Ys`), or warns `STOPPED`. `DaemonRunCommand` (hidden) runs `DaemonServer.RunAsync`.
+- **Daemon:** `DaemonStartCommand` checks `IsRunningAsync()`, calls `EnsureRunningAsync()`, and re-checks `IsRunningAsync()`. `DaemonKillCommand` calls `KillDaemonAsync`. `DaemonStatusCommand` displays `RUNNING`, active model, and remaining idle time (`Xm Ys`), or warns `STOPPED` and exits with code `1`. `DaemonRunCommand` (hidden) acquires a user-scoped startup `Mutex` and runs `DaemonServer.RunAsync`.
 
-### `Terminal` Responsive Rendering
-- Queries `Console.WindowWidth` when `!Console.IsOutputRedirected && Console.WindowWidth > 20`, falling back to `120`.
+### `Terminal` Accessible & Responsive Rendering
+- Respects `NO_COLOR` and stream redirection (`Console.IsOutputRedirected` / `Console.IsErrorRedirected`); routes `Error()` to `Console.Error`; avoids hardcoded `ConsoleColor.White`; emits untruncated table columns when piped and clean newline progress updates when redirected.
 - Computes natural column widths, then iteratively shrinks the widest column (down to `max(header.Length, 6)`) until total width fits `termWidth`.
 - If `termWidth < 50` or columns still overflow, delegates to `RenderCardView` (vertical bullet/key-value layout).
 - Highlights `ACTIVE`, `Yes`, and strings containing `Enabled` in green; `No` and `Disabled` in red.
@@ -125,7 +118,7 @@
 | No loaded model on `voice list`/`set` | `!engine.IsAvailable` | Prints error (and `model set`/`list` hint on `list`); returns `1`. |
 | Unknown voice on `voice set` | `targetVoice == null` | Prints error + `mtts voice list` hint; returns `1`. |
 | Daemon absent on `play` | `IsRunningAsync(150)` false or `StreamSpeechAsync` fails | Silently falls back to local `ISpeechPipeline.SpeakAsync`. |
-| Daemon absent on `daemon status` | `client.GetStatusAsync` returns `null` | Prints warning `STOPPED`; returns `0`. |
+| Daemon absent on `daemon status` | `client.GetStatusAsync` returns `null` | Prints warning `STOPPED`; returns `1`. |
 | Daemon start/kill failure | `res.IsFailure` or post-start `IsRunningAsync()` false | Prints error/warning; returns `1`. |
 | Unknown audio device (`main`/`monitor set`) | `DeviceFinder.FindDevice` returns `null` | Prints error + `mtts output list` hint; returns `1`. |
 | Device enumeration / settings save failure | `devicesResult.IsFailure` / `saveResult.IsFailure` | Prints error message; returns `1`. |
@@ -150,5 +143,5 @@
 ## 8. Cross-References & Implementation Notes
 
 - **End-to-End CLI & Daemon Flows:** See [Cross-Cutting IPC Architecture](../architecture/ipc-protocols.md) and [Background IPC Daemon](infrastructure/daemon.md) for the full `mtts play` / `pause` / `stop` ↔ `DaemonClient` / `DaemonServer` / `PlaybackControlPipeName` sequence.
-- **Verified Save & Command Handling:** All primary/monitor output configuration commands (`enable`, `disable`, `set`, `vol`) inspect `settingsManager.SaveAppConfig(config)` and return exit code `1` on failure. `DisableMainOutputCommand` reports `"Disables the primary audio output."`.
+- **Verified Save & Command Handling:** All primary/monitor output configuration commands built by `OutputChannelCommandBuilder` (`enable`, `disable`, `set`, `vol`) inspect `settingsManager.SaveAppConfig(config)` and return exit code `1` on failure. `PlayCommand` writes daemon `-o` exports via `AtomicFileWriter.WriteAtomicAsync` even when both playback outputs are disabled, and its control pipe accept loop uses exponential backoff (`50..2000 ms`).
 - **Pause Toggle Note:** On the daemon streaming path inside `PlayCommand.ListenForControlCommandsAsync`, the local `isPaused` toggle mirrors `IAudioPlayer.Pause()` / `Resume()` (both of which are idempotent across Linux, Windows, and macOS players).

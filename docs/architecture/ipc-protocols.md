@@ -111,11 +111,11 @@ sequenceDiagram
 ```
 
 ### Daemon Protocol Details
-- **Opcodes (`DaemonOpcode`):** `Request` (`0x01`), `Cancel` (`0x02`, reserved — active cancellation uses `Request` with `Action = "stop"`), `Response` (`0x03`), `AudioChunk` (`0x04`), `AudioEnd` (`0x05`), `Error` (`0xFF`).
+- **Opcodes (`DaemonOpcode`):** `Request` (`0x01`), `Response` (`0x10`), `AudioChunk` (`0x11`), `AudioEnd` (`0x12`), `Error` (`0x13`). *(Legacy unused `Cancel = 0x02` was removed; active cancellation uses `Request` with `Action = "stop"`.)*
 - **Control Actions (`DaemonRequest.Action`):** `"synthesize"`, `"status"`, `"stop"`, `"kill"`. Unrecognized actions return `Response { Success = false, ErrorMessage = "Unknown daemon action: ..." }` rather than triggering synthesis.
 - **Idle Watchdog:** `DaemonServer` tracks `_lastActivityTick` (`Environment.TickCount64`), updated on startup and on every synthesis request. A background loop checks every `5 s` and sets `_stopRequested = true` after `5 minutes` (`300 s`) of synthesis inactivity.
-- **Hot-Reload:** Before each synthesis, `DaemonServer.ReloadConfigIfChanged()` checks file write timestamps on `settings.json` and `dictionary.json`; any change triggers `SettingsManager.ReloadAppConfig()` → `_repo.LoadAll()`, reloading both `AppConfig` and `DictionaryManager` rules.
-- **Broken Pipe Isolation:** If a client disconnects mid-stream, `OperationCanceledException` exits cleanly and any secondary `DaemonOpcode.Error` write is guarded so background handler tasks never fault unobserved.
+- **Hot-Reload:** `DaemonServer.RunAsync` seeds timestamps via `CaptureConfigTimestamps()` and `ReloadConfigIfChanged()` checks `settings.json`, `dictionary.json`, and the active model's `EngineConfig` JSON timestamp (also checked on `ActionStatus`); any change triggers `SettingsManager.ReloadAppConfig()` → `_repo.LoadAll()`.
+- **Broken Pipe & Accept-Loop Hardening:** If a client disconnects mid-stream, `OperationCanceledException` exits cleanly and any secondary `DaemonOpcode.Error` write is guarded so background handler tasks never fault unobserved. Server accept loops (`DaemonServer`, `SingleInstanceService`, `PlayCommand`) apply exponential backoff (`50..2000 ms`) with logging on repeated pipe errors, and all pipe names sanitize `Environment.UserName` via `DaemonIpcProtocol.SanitizePipeUserSegment`.
 
 ---
 

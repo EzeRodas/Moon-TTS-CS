@@ -11,7 +11,6 @@
 - Pure domain entities, immutable value objects, and audio contracts (`AudioFormat`, `SpeechOptions`, `SpeechResult`).
 - Functional outcome types (`Result`, `Result<T>`) for exception-free error propagation across layer boundaries.
 - Solution-wide numeric limits in `AppConstants`.
-- Domain exception types (`InvalidEngineException`, `InvalidVoiceException`).
 - All 11 abstraction interfaces defining contracts for audio playback, persistence, global hotkeys, model downloads/registry, path resolution, speech pipeline orchestration, TTS engines, and OS window overlay behavior.
 - Strongly-typed UI localization table (`UiStrings`) with English fallback defaults.
 
@@ -34,27 +33,25 @@
 | [SpeechResult](../../MoonTTS.Domain/Audio/SpeechResult.cs) | `sealed class` | Synthesis outcome metrics (`AudioDuration`, `TimeToFirstSound`, `TotalPcmBytes`). |
 | [Result](../../MoonTTS.Domain/Common/Result.cs) | `readonly struct` | Non-generic success/failure outcome (`IsSuccess`, `IsFailure`, `ErrorMessage`, `Exception`) with `Success()` and `Failure(...)` factories. |
 | [Result\<T\>](../../MoonTTS.Domain/Common/ResultT.cs) | `readonly struct` | Generic outcome carrying `Value` (annotated with `[MemberNotNullWhen]`), `ErrorMessage`, `Exception`, and implicit conversion from `T`. |
-| [AppConstants](../../MoonTTS.Domain/Constants/AppConstants.cs) | `static class` | Limits: `MaxHistoryEntries = 20`, `MaxHotkeyEntries = 20`, `MaxDictionaryEntries = 500`, `MinSplittingLenght = 80`. |
-| [AppConfig](../../MoonTTS.Domain/Entities/AppConfig.cs) | `class` | Root user settings: active `ModelId`, HUD flags (`AlwaysOnTop`, `HideOnSynth`, `QueueSpeech`, `OpenOnStartup`, `RememberPosition`, `PosX`, `PosY`, `DefaultMonitor`), `ToggleAppHotkey`, `CreateMicOnStartup`, primary/monitor playback devices & volumes, `SaveHistory`, `CustomModelsDirectory`, and `Language`. |
+| [AppConstants](../../MoonTTS.Domain/Constants/AppConstants.cs) | `static class` | Limits: `MaxHistoryEntries = 20`, `MaxHotkeyEntries = 20`, `MaxDictionaryEntries = 500`. |
+| [AppConfig](../../MoonTTS.Domain/Entities/AppConfig.cs) | `class` | Root user settings (supports `Clone()`): active `ModelId`, HUD flags (`AlwaysOnTop`, `HideOnSynth`, `QueueSpeech`, `OpenOnStartup`, `RememberPosition`, `PosX`, `PosY`, `DefaultMonitor`), `ToggleAppHotkey`, `CreateMicOnStartup`, primary/monitor playback devices & volumes, `SaveHistory`, `CustomModelsDirectory`, and `Language`. |
 | [AudioDeviceInfo](../../MoonTTS.Domain/Entities/AudioDeviceInfo.cs) | `class` | Discovered audio output sink wrapper (`DeviceId`, `DeviceName`). |
 | [DictionaryEntry](../../MoonTTS.Domain/Entities/DictionaryEntry.cs) | `class` | Phonetic replacement rule (`Id`, `Original`, `Spelling`, `CaseSensitive`). |
-| [EngineConfig](../../MoonTTS.Domain/Entities/EngineConfig.cs) | `class` | Per-model user preferences (`VoiceId`, `Speed`). |
+| [EngineConfig](../../MoonTTS.Domain/Entities/EngineConfig.cs) | `class` | Per-model user preferences (`VoiceId`, `Speed`, supports `Clone()`). |
 | [HistoryEntry](../../MoonTTS.Domain/Entities/HistoryEntry.cs) | `class` | Recorded speech event (`Id`, `Text`, `CreatedAt`, `WavFileName`, plus `Model`, `Voice`, `ProcessedText`, `Speed` defaults for backward compatibility). |
 | [HotkeyEntry](../../MoonTTS.Domain/Entities/HotkeyEntry.cs) | `class` | Maps a shortcut string (`Hotkey`) to a phrase (`Text`) with a `Guid Id`. |
 | [HotkeyProfile](../../MoonTTS.Domain/Entities/HotkeyProfile.cs) | `class` | Soundboard profile (`Name`, `FolderName`, `Entries`). |
 | [LanguageOption](../../MoonTTS.Domain/Entities/LanguageOption.cs) | `sealed record` | Selectable UI language (`Code`, `DisplayName`); `ToString()` returns `DisplayName`. |
 | [ProfileDataStore](../../MoonTTS.Domain/Entities/ProfileDataStore.cs) | `class` | Container holding `ActiveProfileName` (default `"Default"`) and `List<HotkeyProfile> Profiles`. |
 | [UiStrings](../../MoonTTS.Domain/Entities/UiStrings.cs) | `sealed class` | Strongly-typed localization table with English fallback defaults for tray, HUD, Quick/Advanced Settings, tags, and error/status messages. |
-| [InvalidEngineException](../../MoonTTS.Domain/Exceptions/InvalidEngineException.cs) | `class` | Subclass of `InvalidOperationException` for invalid engine operations/identifiers. |
-| [InvalidVoiceException](../../MoonTTS.Domain/Exceptions/InvalidVoiceException.cs) | `class` | Subclass of `InvalidOperationException` for invalid voice identifiers. |
-| [IAudioPlayer](../../MoonTTS.Domain/Interfaces/IAudioPlayer.cs) | `interface` | Cross-platform audio output contract: device enumeration/selection (`KeepCurrent` sentinel), volume, `PlayPcmAsync`, `StreamPcmAsync`, `Pause`, `Resume`, `Stop`. |
-| [IConfigurationRepository](../../MoonTTS.Domain/Interfaces/IConfigurationRepository.cs) | `interface` | Persistence contract for `AppConfig`, `EngineConfig`, dictionary, profiles, hotkeys, and history, with `LoadAll()` and granular `*Changed` events. |
+| [IAudioPlayer](../../MoonTTS.Domain/Interfaces/IAudioPlayer.cs) | `interface` | `IDisposable` cross-platform audio output contract: device enumeration/selection (`KeepCurrent` sentinel, `monitorDeviceId`), volume, `PlayPcmAsync`, `StreamPcmAsync`, `Pause`, `Resume`, `Stop`. |
+| [IConfigurationRepository](../../MoonTTS.Domain/Interfaces/IConfigurationRepository.cs) | `interface` | Persistence contract for `AppConfig`, `EngineConfig`, dictionary, profiles, hotkeys, and history, with `LoadAll()`, `Result`-returning mutators, and granular `*Changed` events. |
 | [IGlobalShortcutHook](../../MoonTTS.Domain/Interfaces/IGlobalShortcutHook.cs) | `interface` | `IDisposable` global keyboard hook contract (`OnShortcutTriggered`, `InitializeAsync`, `RegisterShortcutAsync`). |
 | [IModelDownloader](../../MoonTTS.Domain/Interfaces/IModelDownloader.cs) | `interface` | Model asset download contract (`DownloadModelAsync` returning `Task<Result>` with `IProgress<double>?`). |
 | [IModelRegistry](../../MoonTTS.Domain/Interfaces/IModelRegistry.cs) | `interface` | Engine/model catalog (`GetAvailableModels`, `GetEngines`, `GetModelMetadata`, `FindModel`, `GetEngine`, `Refresh`). |
 | [IPathProvider](../../MoonTTS.Domain/Interfaces/IPathProvider.cs) | `interface` | Dynamic platform directory resolver (`GetConfigDirectory`, `GetLogsDirectory`, `GetModelsDirectory`, `GetEnginesDirectory`, `GetHistoryDirectory`, `GetProfilesDirectory`, `GetLocalesDirectory`). |
 | [ISpeechPipeline](../../MoonTTS.Domain/Interfaces/ISpeechPipeline.cs) | `interface` | Unified speech orchestration contract (`PlaybackStateChanged`, `SpeakAsync` overloads, `PlayWavFileAsync`, `PlayWavFileWithInfoAsync`, `Pause`, `Resume`, `Stop`, `IsSpeaking`, `IsPaused`). |
-| [ITtsEngine](../../MoonTTS.Domain/Interfaces/ITtsEngine.cs) | `interface` | `IDisposable` TTS backend contract (`OutputFormat`, `IsAvailable`, `Speed`, `ActiveVoice`, `SynthesizeStreamAsync`, `SynthesizeAsync`, `ListVoices`). |
+| [ITtsEngine](../../MoonTTS.Domain/Interfaces/ITtsEngine.cs) | `interface` | `IDisposable` TTS backend contract (`OutputFormat`, `IsAvailable`, `Speed`, `ActiveVoice`, `SynthesizeStreamAsync`, `ListVoices`). |
 | [ITtsEngineFactory](../../MoonTTS.Domain/Interfaces/ITtsEngineFactory.cs) | `interface` | Factory contract (`CreateAsync(ModelId, CancellationToken)` returning `Task<Result<ITtsEngine>>`). |
 | [ITtsEngineProvider](../../MoonTTS.Domain/Interfaces/ITtsEngineProvider.cs) | `interface` | Active engine state holder (`CurrentEngine`, `CurrentModel`, `OnEngineChanged`, `GetEngineAsync`, `SetEngineAsync`, `SwitchModelAsync`, `ReloadFromSettingsAsync`). |
 | [IWindowOverlayHelper](../../MoonTTS.Domain/Interfaces/IWindowOverlayHelper.cs) | `interface` | Best-effort native window handle (`nint`) overlay contract (`ConfigureOverlayWindow`, `PrepareBeforeShow`, `LinkChildOverlayWindow`, `ActivateOverlayWindow`, `OnMainWindowDeactivated`, `OnAfterHide`). |
@@ -92,9 +89,9 @@
   - `ModelMetadata` is a record, but its `DownloadFiles` property is typed as mutable `Dictionary<string, string>` (callers should treat it as read-only after creation).
   - Mutable entities (`AppConfig`, `EngineConfig`, `DictionaryEntry`, `HotkeyEntry`, `HotkeyProfile`, `ProfileDataStore`, `SpeechOptions`, `UiStrings`) carry no internal locking; synchronization is owned by repository/service implementations.
 - **CancellationToken Contracts:**
-  - Async operations accept `CancellationToken` on `IAudioPlayer.PlayPcmAsync`/`StreamPcmAsync`, `IModelDownloader.DownloadModelAsync`, `ISpeechPipeline.SpeakAsync`/`PlayWavFileAsync`/`PlayWavFileWithInfoAsync`, `ITtsEngine.SynthesizeStreamAsync`/`SynthesizeAsync`, `ITtsEngineFactory.CreateAsync`, and `ITtsEngineProvider` methods.
+  - Async operations accept `CancellationToken` on `IAudioPlayer.PlayPcmAsync`/`StreamPcmAsync`, `IModelDownloader.DownloadModelAsync`, `ISpeechPipeline.SpeakAsync`/`PlayWavFileAsync`/`PlayWavFileWithInfoAsync`, `ITtsEngine.SynthesizeStreamAsync`, `ITtsEngineFactory.CreateAsync`, and `ITtsEngineProvider` methods.
 - **Lifetime & Disposal:**
-  - `ITtsEngine` and `IGlobalShortcutHook` extend `IDisposable`. No domain interface extends `IAsyncDisposable`.
+  - `IAudioPlayer`, `ITtsEngine`, and `IGlobalShortcutHook` extend `IDisposable`. No domain interface extends `IAsyncDisposable`.
 
 ## 6. Error Handling & Failure Modes
 
@@ -116,6 +113,5 @@
 ## 8. Cross-References & Notes
 
 - **Architecture & Persistence:** See [System Overview](../architecture/system-overview.md) and [Native AOT, Persistence & Model Lifecycle](../architecture/native-aot-and-persistence.md) for how all persisted entities (`AppConfig`, `EngineConfig`, `DictionaryEntry`, `HotkeyEntry`, `HotkeyProfile`, `ProfileDataStore`, `HistoryEntry`, `UiStrings`) and `ModelId` are registered with `[JsonSerializable]` in [`AppJsonContext`](infrastructure/persistence.md).
-- **Retained Exception Types:** [`InvalidEngineException.cs`](../../MoonTTS.Domain/Exceptions/InvalidEngineException.cs) and [`InvalidVoiceException.cs`](../../MoonTTS.Domain/Exceptions/InvalidVoiceException.cs) are retained as domain exception types, while active operational flows return `Result` / `Result<T>`.
-- **Identifier Note:** `AppConstants.MinSplittingLenght` (`80`) retains its legacy spelling for compatibility; alongside it, `AppConstants` defines `MaxHistoryEntries = 20`, `MaxHotkeyEntries = 20`, and `MaxDictionaryEntries = 500`.
+- **Removed Dead Surface:** Unused `InvalidEngineException`, `InvalidVoiceException`, `AppConstants.MinSplittingLenght`, and `ITtsEngine.SynthesizeAsync` were removed; `AppConstants` defines `MaxHistoryEntries = 20`, `MaxHotkeyEntries = 20`, and `MaxDictionaryEntries = 500`.
 - **Immutability Convention:** `ModelMetadata.DownloadFiles` is treated as read-only after `EngineCatalog` construction.

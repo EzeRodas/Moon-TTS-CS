@@ -1,17 +1,10 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
-using MoonTTS.CLI.commands;
-using MoonTTS.CLI.commands.Daemon;
-using MoonTTS.CLI.commands.Output;
-using MoonTTS.CLI.commands.Output.Main;
-using MoonTTS.CLI.commands.Output.Monitor;
-using MoonTTS.Core.Services;
-using MoonTTS.Core.Utilities;
-using MoonTTS.Domain.Interfaces;
-using MoonTTS.Infrastructure.Audio;
+using MoonTTS.CLI.Commands;
+using MoonTTS.CLI.Commands.Daemon;
+using MoonTTS.CLI.Commands.Output;
+using MoonTTS.Infrastructure;
 using MoonTTS.Infrastructure.Daemon;
-using MoonTTS.Infrastructure.Persistence;
-using MoonTTS.Infrastructure.Tts;
 
 namespace MoonTTS.CLI;
 
@@ -31,9 +24,6 @@ class Program
         ConfigureServices(services);
         using var serviceProvider = services.BuildServiceProvider();
 
-        /* Configuration is loaded automatically by JsonConfigurationRepository on construction */
-        _ = serviceProvider.GetRequiredService<IConfigurationRepository>();
-
         var rootCommand = BuildRootCommand(serviceProvider);
         var parseResult = rootCommand.Parse(args);
         return await parseResult.InvokeAsync();
@@ -41,29 +31,9 @@ class Program
     
     private static void ConfigureServices(IServiceCollection services)
     {
-        services.AddSingleton<IAudioPlayer>(_ => AudioPlayerManager.Create());
-        services.AddSingleton<IPathProvider, PlatformPathProvider>();
-        services.AddSingleton<IConfigurationRepository, JsonConfigurationRepository>();
-        services.AddSingleton<SettingsManager>();
-        services.AddSingleton<IModelRegistry, EngineCatalog>();
-        services.AddSingleton<EngineVoiceStore>();
-        services.AddSingleton<IModelDownloader, HttpModelDownloader>();
-        services.AddSingleton<DownloadManager>();
-        services.AddSingleton<HistoryManager>();
-        services.AddSingleton<DictionaryManager>();
-        services.AddSingleton(_ => new HttpClient(new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(15),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        })
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        });
+        services.AddMoonTtsCoreServices();
         services.AddSingleton<DaemonClient>();
         services.AddSingleton<DaemonServer>();
-        services.AddSingleton<ITtsEngineFactory, TtsEngineFactory>();
-        services.AddSingleton<ITtsEngineProvider, TtsEngineProvider>();
-        services.AddSingleton<ISpeechPipeline, SpeechPipeline>();
     }
 
     /* Constructs the complete hierarchical command tree for Moon-TTS */
@@ -94,19 +64,8 @@ class Program
         var outputBranch = new Command("output", "Management of audio output devices.");
         outputBranch.Add(ListOutputsCommand.Build(sp));
 
-        var mainOutputBranch = new Command("main", "Primary audio output configuration.");
-        mainOutputBranch.Add(SetMainOutputCommand.Build(sp));
-        mainOutputBranch.Add(EnableMainOutputCommand.Build(sp));
-        mainOutputBranch.Add(DisableMainOutputCommand.Build(sp));
-        mainOutputBranch.Add(SetMainVolumeCommand.Build(sp));
-        outputBranch.Add(mainOutputBranch);
-
-        var monitorOutputBranch = new Command("monitor", "Monitor audio output configuration.");
-        monitorOutputBranch.Add(SetMonitorOutputCommand.Build(sp));
-        monitorOutputBranch.Add(EnableMonitorOutputCommand.Build(sp));
-        monitorOutputBranch.Add(DisableMonitorOutputCommand.Build(sp));
-        monitorOutputBranch.Add(SetMonitorVolumeCommand.Build(sp));
-        outputBranch.Add(monitorOutputBranch);
+        outputBranch.Add(OutputChannelCommandBuilder.BuildMain(sp));
+        outputBranch.Add(OutputChannelCommandBuilder.BuildMonitor(sp));
 
         root.Add(outputBranch);
         

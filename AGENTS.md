@@ -41,9 +41,11 @@
 ### Always Do
 - Run the build command before declaring a task complete.
 - Comment every function.
+- Consult the documentation at `/Moon-TTS-CS/docs/` to make sure no change breaks any desired functionality.
 - When refactoring a function, lookup where it's used in other placesof the code to make sure its calls and adjacent logic also makes sense.
 - Use relevant skills like dotnet, advanced dotnet, improved architecture, and thermo-nuclear code to improve the quality of the code provided.
 - **Keep Documentation Synchronized:** Whenever any code, behavior, contract, CLI command, configuration, or architecture changes, update the affected documentation under `docs/` (module docs, `docs/architecture/`, `docs/guides/`, `docs/testing.md`) and `MoonTTS.md` so they accurately reflect the code. Always use relative Markdown links (never hardcoded local paths or `file://` URIs).
+- Run the unit tests after making changes to the code to ensure no functionality has been broken.
 
 ### Ask First
 - Before adding new third-party production dependency.

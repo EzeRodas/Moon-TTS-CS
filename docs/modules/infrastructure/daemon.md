@@ -31,8 +31,8 @@
 | :--- | :--- | :--- |
 | `DaemonServer` | [DaemonServer.cs](../../../MoonTTS.Infrastructure/Daemon/DaemonServer.cs) | Hosts the Named Pipe server (`RunAsync`), handles client frames (`HandleClientAsync`), manages synthesis execution and streaming (`HandleSynthesizeAsync`), cancels active jobs (`CancelActiveSynthesis`), and checks disk timestamps (`ReloadConfigIfChanged`). |
 | `DaemonClient` | [DaemonClient.cs](../../../MoonTTS.Infrastructure/Daemon/DaemonClient.cs) | Connects to the daemon pipe: `IsRunningAsync`, `EnsureRunningAsync`, `StreamSpeechAsync`, `SynthesizeAsync`, `StopSynthesisAsync`, `KillDaemonAsync`, `GetStatusAsync`. |
-| `DaemonIpcProtocol` | [DaemonIpcProtocol.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonIpcProtocol.cs) | Static protocol constants (`PipeName`, `PlaybackControlPipeName`, `ActionSynthesize`, `ActionKill`, `ActionStatus`, `ActionStop`, `HeaderSize = 5`, `MaxPayloadSize = 32 * 1024 * 1024`) and framing helpers (`WriteFrameAsync`, `ReadFrameAsync`). |
-| `DaemonOpcode` | [DaemonOpcode.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonOpcode.cs) | `byte` enum of frame types: `Request = 0x01`, `Cancel = 0x02`, `Response = 0x10`, `AudioChunk = 0x11`, `AudioEnd = 0x12`, `Error = 0x13`. |
+| `DaemonIpcProtocol` | [DaemonIpcProtocol.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonIpcProtocol.cs) | Static protocol constants (`PipeName`, `PlaybackControlPipeName`, `SanitizePipeUserSegment`, `ActionSynthesize`, `ActionKill`, `ActionStatus`, `ActionStop`, `HeaderSize = 5`, `MaxPayloadSize = 32 * 1024 * 1024`) and framing helpers (`WriteFrameAsync`, `ReadFrameAsync`). |
+| `DaemonOpcode` | [DaemonOpcode.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonOpcode.cs) | `byte` enum of frame types: `Request = 0x01`, `Response = 0x10`, `AudioChunk = 0x11`, `AudioEnd = 0x12`, `Error = 0x13`. |
 | `DaemonRequest` | [DaemonRequest.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonRequest.cs) | JSON control request DTO: `Action` (default `"synthesize"`), `Text` (default `""`), `Speed` (`float?`). |
 | `DaemonResponse` | [DaemonResponse.cs](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonResponse.cs) | JSON control response DTO: `Success` (`bool`), `ErrorMessage` (`string?`), `ActiveModel` (`string?`), `IdleSecondsRemaining` (`int`), `Format` (`AudioFormat?`). |
 
@@ -50,30 +50,30 @@ Every IPC message uses a 5-byte big-endian length-prefixed binary header followe
 +------------------+----------------------------------+--------------------+
 ```
 
-- **Daemon pipe name:** `Moon-TTS_Daemon_{Environment.UserName}` (`DaemonIpcProtocol.PipeName`).
-- **Playback control pipe name:** `Moon-TTS_Playback_{Environment.UserName}` (`DaemonIpcProtocol.PlaybackControlPipeName`), declared here for cross-process CLI pause/stop control.
+- **Daemon pipe name:** `Moon-TTS_Daemon_{SanitizePipeUserSegment(Environment.UserName)}` (`DaemonIpcProtocol.PipeName`).
+- **Playback control pipe name:** `Moon-TTS_Playback_{SanitizePipeUserSegment(Environment.UserName)}` (`DaemonIpcProtocol.PlaybackControlPipeName`), declared here for cross-process CLI pause/stop control.
 - **Action strings:** `"synthesize"`, `"kill"`, `"status"`, `"stop"`.
 
 ### Server Loop (`DaemonServer`)
-1. **Startup & prewarm:** `RunAsync` resets `_lastActivityTick` to `Environment.TickCount64` and awaits `_engineProvider.GetEngineAsync(cancellationToken)` so the model is resident before accepting connections.
+1. **Startup & prewarm:** `RunAsync` resets `_lastActivityTick` to `Environment.TickCount64`, seeds file timestamps for `settings.json`, `dictionary.json`, and the active model's `EngineConfig` JSON via `CaptureConfigTimestamps()`, and awaits `_engineProvider.GetEngineAsync(cancellationToken)` so the model is resident before accepting connections.
 2. **Idle watchdog:** A background task polls every `5000 ms`; when `Environment.TickCount64 - _lastActivityTick >= 300000 ms` (5 minutes), it sets `_stopRequested = true` and exits.
-3. **Accept loop:** Repeatedly creates a `NamedPipeServerStream` with `PipeDirection.InOut`, `NamedPipeServerStream.MaxAllowedServerInstances`, `PipeTransmissionMode.Byte`, and `PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly`. Each `WaitForConnectionAsync` uses a 2-second timeout CTS so the loop periodically observes `_stopRequested` and `cancellationToken`. Accepted pipes are dispatched to `Task.Run(() => HandleClientAsync(...))`.
+3. **Accept loop:** Repeatedly creates a `NamedPipeServerStream` with `PipeDirection.InOut`, `NamedPipeServerStream.MaxAllowedServerInstances`, `PipeTransmissionMode.Byte`, and `PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly`. Applies exponential backoff (`50..2000 ms`) with `AppLogger.Warning` on repeated accept errors. Each `WaitForConnectionAsync` uses a 2-second timeout CTS so the loop periodically observes `_stopRequested` and `cancellationToken`. Accepted pipes are dispatched to `Task.Run(() => HandleClientAsync(...))`.
 4. **Request dispatch (`HandleClientAsync`):** Reads a single frame, ignores non-`Request` opcodes or null deserialization results, and switches on `request.Action`:
    - `ActionKill` (`"kill"`): calls `CancelActiveSynthesis()`, sets `_stopRequested = true`, replies `Response { Success = true }`.
    - `ActionStop` (`"stop"`): calls `CancelActiveSynthesis()`, replies `Response { Success = true }`.
-   - `ActionStatus` (`"status"`): computes elapsed seconds since `_lastActivityTick` and replies `Response { Success = true, ActiveModel, IdleSecondsRemaining }`.
+   - `ActionStatus` (`"status"`): calls `ReloadConfigIfChanged()`, computes elapsed seconds since `_lastActivityTick`, and replies `Response { Success = true, ActiveModel, IdleSecondsRemaining }`.
    - `ActionSynthesize` (`"synthesize"`): delegates to `HandleSynthesizeAsync`.
    - `default` (unknown action): replies with `Response { Success = false, ErrorMessage = "Unknown daemon action: ..." }` without triggering synthesis.
 5. **Sentence-pipelined streaming (`HandleSynthesizeAsync`):**
    - Updates `_lastActivityTick`, cancels any previous `_activeSynthesisCts`, and links a fresh CTS for the request.
-   - Acquires `_engineLock` (`SemaphoreSlim(1, 1)`), checks `settings.json` / `dictionary.json` write timestamps via `ReloadConfigIfChanged()`, switches engine if `CurrentModel != targetModel`, and validates `engine.IsAvailable`.
+   - Acquires `_engineLock` (`SemaphoreSlim(1, 1)`), checks `settings.json`, `dictionary.json`, and active `EngineConfig` JSON write timestamps via `ReloadConfigIfChanged()`, switches engine if `CurrentModel != targetModel` (surfacing `SetEngineAsync` failures in `Response`), and validates `engine.IsAvailable`.
    - Writes an initial JSON `Response` frame containing `Success = true`, `Format = engine.OutputFormat`, and `ActiveModel`.
    - Runs `DictionaryManager.ReplaceText` and `TextSplitter.SplitIntoSentences`. For each sentence, iterates `engine.SynthesizeStreamAsync(sentence, request.Speed, linkedToken)` and writes raw PCM frames with `DaemonOpcode.AudioChunk`.
    - On completion, writes an empty `DaemonOpcode.AudioEnd` frame. On non-cancellation exception, writes UTF-8 message bytes with `DaemonOpcode.Error`.
 
 ### Client Workflow (`DaemonClient`)
 - **Probe (`IsRunningAsync`):** Connects a `NamedPipeClientStream` to `"."` / `PipeName` with default `200 ms` timeout; returns `true` on connect, `false` on any exception.
-- **Auto-spawn (`EnsureRunningAsync`):** If not running, starts `Environment.ProcessPath ?? "mtts"` with `"daemon run"` (or `"<AppContext.BaseDirectory>/mtts.dll" daemon run` when launched via `dotnet`), `UseShellExecute = false`, `CreateNoWindow = true`. Polls `IsRunningAsync(100)` up to 100 times with `Task.Delay(100)` (~10 s model load window).
+- **Auto-spawn (`EnsureRunningAsync`):** If not running, starts `Environment.ProcessPath ?? "mtts"` via `ProcessStartInfo.ArgumentList` (`"daemon"`, `"run"`, prefixed by `"<AppContext.BaseDirectory>/mtts.dll"` when launched via `dotnet`), `UseShellExecute = false`, `CreateNoWindow = true`, redirecting and immediately closing stdio streams and disposing `Process`. All client pipes pass `PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly`. Polls `IsRunningAsync(100)` up to 100 times with `Task.Delay(100)` (~10 s model load window).
 - **Stream (`StreamSpeechAsync`):** Connects with a `2000 ms` timeout, sends `ActionSynthesize` JSON inside a `Request` frame, validates the initial `Response` (`Success` and non-null `Format`), and returns `(AudioFormat Format, IAsyncEnumerable<ReadOnlyMemory<byte>> Chunks)`. `ReadStreamChunksAsync` owns and disposes the pipe, yielding `AudioChunk` payloads, terminating on `AudioEnd` / `OperationCanceledException` / `EndOfStreamException` / unexpected opcodes, and throwing `InvalidOperationException` on `Error`.
 - **Accumulated WAV (`SynthesizeAsync`):** Consumes `StreamSpeechAsync` into a `MemoryStream` and wraps the PCM bytes with `WavWriter.CreateWav(pcm, format)`.
 - **Control (`StopSynthesisAsync`, `KillDaemonAsync`, `GetStatusAsync`):** Each checks `IsRunningAsync()` first, then calls `SendControlRequestAsync` (`2000 ms` connect timeout, single `Request`/`Response` exchange). Note: `StopSynthesisAsync` returns `Result.Success()` when the daemon is not running; `KillDaemonAsync` returns `Result.Failure("Daemon is not running.")`.
@@ -132,6 +132,6 @@ Every IPC message uses a 5-byte big-endian length-prefixed binary header followe
 
 - **End-to-End Daemon & CLI Control Flow:** See [Cross-Cutting IPC Architecture](../../architecture/ipc-protocols.md) and [MoonTTS.CLI](../cli.md) for how `PlayCommand`, `PauseCommand`, and `StopCommand` coordinate `DaemonClient` with `PlaybackControlPipeName`.
 - **Idle-Reset Semantics:** `_lastActivityTick` (`Environment.TickCount64`) is reset on startup (`RunAsync`) and on every synthesis request (`HandleSynthesizeAsync`). Status probes (`ActionStatus`), stops (`ActionStop`), and kills (`ActionKill`) intentionally do not extend the idle lifetime.
-- **Hot-Reload Coverage:** `ReloadConfigIfChanged` detects write-time changes on both `settings.json` and `dictionary.json` and invokes `SettingsManager.ReloadAppConfig()`, which calls `_repo.LoadAll()` — reloading both `AppConfig` and `DictionaryManager` rules via `DictionaryChanged`.
-- **Reserved `DaemonOpcode.Cancel`:** `DaemonOpcode.Cancel = 0x02` is reserved in [`DaemonOpcode.cs`](../../../MoonTTS.Infrastructure/Daemon/DTOs/DaemonOpcode.cs); active cancellation uses `DaemonOpcode.Request` with `Action = "stop"` (invoked explicitly by `mtts stop` via `DaemonClient.StopSynthesisAsync()`).
+- **Hot-Reload Coverage:** `ReloadConfigIfChanged` detects write-time changes on `settings.json`, `dictionary.json`, and the active model's `EngineConfig` JSON (seeded by `CaptureConfigTimestamps()` and also checked on `ActionStatus`), invoking `SettingsManager.ReloadAppConfig()`.
+- **Removed `DaemonOpcode.Cancel`:** The unused `Cancel = 0x02` opcode was removed; active cancellation uses `DaemonOpcode.Request` with `Action = "stop"` (invoked explicitly by `mtts stop` via `DaemonClient.StopSynthesisAsync()`).
 - **Watchdog Shutdown:** The idle watchdog catches `OperationCanceledException` cleanly when `RunAsync` cancels `timerCts` on exit.

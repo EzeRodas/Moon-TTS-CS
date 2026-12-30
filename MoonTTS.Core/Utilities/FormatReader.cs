@@ -9,6 +9,7 @@ namespace MoonTTS.Core.Utilities;
             - GetFormatFromWavHeader(byte[] wavBytes) : AudioFormat
             - GetFormatFromWavHeader(ReadOnlySpan<byte> wavBytes) : AudioFormat
             - TryGetDataChunk(ReadOnlySpan<byte> wavBytes, out int dataOffset, out int dataLength) : bool
+            - TryReadWavMetadata(Stream stream, out AudioFormat format, out long dataOffset, out long dataLength) : bool
             - HasRiffWaveHeader(ReadOnlySpan<byte> wavBytes) : bool
 */
 
@@ -89,6 +90,70 @@ public class FormatReader
         }
 
         return false;
+    }
+
+    /* Scans a seekable WAV stream for "fmt " and "data" subchunks without loading the entire file into memory */
+    public static bool TryReadWavMetadata(Stream stream, out AudioFormat format, out long dataOffset, out long dataLength)
+    {
+        format = DefaultFormat;
+        dataOffset = 0;
+        dataLength = 0;
+
+        if (stream == null || !stream.CanRead || !stream.CanSeek)
+            return false;
+
+        long fileLength = stream.Length;
+        if (fileLength < 12)
+            return false;
+
+        Span<byte> header = stackalloc byte[12];
+        stream.Position = 0;
+        if (stream.ReadAtLeast(header, 12, throwOnEndOfStream: false) < 12 || !HasRiffWaveHeader(header))
+            return false;
+
+        bool foundFmt = false;
+        bool foundData = false;
+        Span<byte> chunkHeader = stackalloc byte[8];
+        Span<byte> fmtBuffer = stackalloc byte[16];
+
+        long offset = 12;
+        while (offset + 8 <= fileLength && !(foundFmt && foundData))
+        {
+            stream.Position = offset;
+            if (stream.ReadAtLeast(chunkHeader, 8, throwOnEndOfStream: false) < 8)
+                break;
+
+            ReadOnlySpan<byte> chunkId = chunkHeader.Slice(0, 4);
+            uint chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(chunkHeader.Slice(4, 4));
+            long dataStart = offset + 8;
+
+            if (!foundFmt && chunkId.SequenceEqual("fmt "u8) && chunkSize >= 16 && dataStart + 16 <= fileLength)
+            {
+                if (stream.ReadAtLeast(fmtBuffer, 16, throwOnEndOfStream: false) == 16)
+                {
+                    short channels = BinaryPrimitives.ReadInt16LittleEndian(fmtBuffer.Slice(2, 2));
+                    int sampleRate = BinaryPrimitives.ReadInt32LittleEndian(fmtBuffer.Slice(4, 4));
+                    short bitDepth = BinaryPrimitives.ReadInt16LittleEndian(fmtBuffer.Slice(14, 2));
+                    if (sampleRate > 0 && channels > 0 && bitDepth > 0)
+                        format = new AudioFormat(sampleRate, channels, bitDepth);
+                    foundFmt = true;
+                }
+            }
+            else if (!foundData && chunkId.SequenceEqual("data"u8))
+            {
+                dataOffset = dataStart;
+                dataLength = Math.Min(chunkSize, fileLength - dataStart);
+                foundData = true;
+            }
+
+            long nextOffset = dataStart + chunkSize + (chunkSize & 1u);
+            if (nextOffset <= offset || nextOffset > fileLength)
+                break;
+
+            offset = nextOffset;
+        }
+
+        return foundData;
     }
 
     /* Validates the minimum 12-byte RIFF/WAVE header signatures */

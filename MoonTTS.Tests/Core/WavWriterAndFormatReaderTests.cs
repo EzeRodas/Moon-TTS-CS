@@ -25,6 +25,8 @@ namespace MoonTTS.Tests.Core;
             - TryGetDataChunk_WithZeroLengthDataChunkAtExactEnd_ReturnsTrueWithZeroLength()
             - TryGetDataChunk_WithTruncatedDataChunk_ClampsLengthToAvailableBytes()
             - TryGetDataChunk_WithTrailingListChunk_ExcludesTrailingMetadata()
+            - TryReadWavMetadata_WithCanonicalAndJunkChunks_ParsesFormatAndBounds()
+            - TryReadWavMetadata_WithMissingDataOrInvalidStream_ReturnsFalse()
             - GetFormatFromWavHeader_WithInvalidRiffMagic_DoesNotReturnZeroCorruptFormat()
 */
 
@@ -454,5 +456,61 @@ public sealed class WavWriterAndFormatReaderTests
         Assert.Equal(WavWriter.HeaderSize, dataOffset);
         Assert.Equal(payload.Length, dataLength);
         Assert.Equal(payload, wav.AsSpan(dataOffset, dataLength).ToArray());
+    }
+
+    /* Verifies TryReadWavMetadata reads format and data bounds from canonical and padded-chunk WAV streams */
+    [Fact]
+    public void TryReadWavMetadata_WithCanonicalAndJunkChunks_ParsesFormatAndBounds()
+    {
+        // Arrange - canonical
+        var expected = new AudioFormat(44100, 2, 16);
+        byte[] pcm = [1, 2, 3, 4, 5, 6, 7, 8];
+        byte[] canonical = WavWriter.CreateWav(pcm, expected);
+        using var canonicalStream = new MemoryStream(canonical);
+
+        // Act & Assert - canonical
+        Assert.True(FormatReader.TryReadWavMetadata(canonicalStream, out var cFmt, out long cOff, out long cLen));
+        Assert.Equal(expected, cFmt);
+        Assert.Equal(WavWriter.HeaderSize, cOff);
+        Assert.Equal(pcm.Length, cLen);
+
+        // Arrange - odd-sized leading JUNK chunk before fmt and data
+        byte[] padded = new byte[12 + 14 + 24 + 8 + pcm.Length];
+        Span<byte> span = padded;
+        "RIFF"u8.CopyTo(span.Slice(0, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(4, 4), padded.Length - 8);
+        "WAVE"u8.CopyTo(span.Slice(8, 4));
+        "JUNK"u8.CopyTo(span.Slice(12, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(16, 4), 5);
+        WriteFmtSubchunk(span.Slice(26), expected);
+        "data"u8.CopyTo(span.Slice(50, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(54, 4), 999);
+        pcm.CopyTo(span.Slice(58));
+        using var paddedStream = new MemoryStream(padded);
+
+        // Act & Assert - odd JUNK and clamped truncated data length
+        Assert.True(FormatReader.TryReadWavMetadata(paddedStream, out var pFmt, out long pOff, out long pLen));
+        Assert.Equal(expected, pFmt);
+        Assert.Equal(58, pOff);
+        Assert.Equal(pcm.Length, pLen);
+    }
+
+    /* Verifies TryReadWavMetadata returns false when a stream is empty or has no data subchunk */
+    [Fact]
+    public void TryReadWavMetadata_WithMissingDataOrInvalidStream_ReturnsFalse()
+    {
+        // Arrange
+        byte[] fmtOnly = new byte[12 + 8 + 16];
+        "RIFF"u8.CopyTo(fmtOnly.AsSpan(0, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(fmtOnly.AsSpan(4, 4), fmtOnly.Length - 8);
+        "WAVE"u8.CopyTo(fmtOnly.AsSpan(8, 4));
+        WriteFmtSubchunk(fmtOnly.AsSpan(12), new AudioFormat(48000, 2, 16));
+
+        using var fmtOnlyStream = new MemoryStream(fmtOnly);
+        using var emptyStream = new MemoryStream([]);
+
+        // Act & Assert
+        Assert.False(FormatReader.TryReadWavMetadata(fmtOnlyStream, out _, out _, out _));
+        Assert.False(FormatReader.TryReadWavMetadata(emptyStream, out _, out _, out _));
     }
 }

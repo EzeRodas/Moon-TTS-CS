@@ -13,6 +13,7 @@ namespace MoonTTS.Tests.Infrastructure;
 /* File Structure:
         - DaemonIpcProtocolTests (Class)
             - PipeNames_IncludeCurrentUserName()
+            - SanitizePipeUserSegment_StripsUnsafeCharactersAndFallsBackToUser(...)
             - WriteAndReadFrameAsync_WithEmptyPayloadOpcodes_RoundTripsHeaderAndEmptyPayload(DaemonOpcode opcode)
             - WriteAndReadFrameAsync_WithAudioChunk_TransfersRawBinaryPcmWithoutBase64OrJsonWrapping()
             - WriteAndReadFrameAsync_WithExactMaxPayloadSize_RoundTripsSuccessfully()
@@ -38,19 +39,33 @@ namespace MoonTTS.Tests.Infrastructure;
 /* Unit tests for DaemonIpcProtocol binary framing, AppJsonContext AOT serialization, and ModelIdJsonConverter */
 public sealed class DaemonIpcProtocolTests
 {
-    /* Verifies daemon and playback control pipe names include the current OS username */
+    /* Verifies daemon and playback control pipe names include the sanitized OS username */
     [Fact]
     public void PipeNames_IncludeCurrentUserName()
     {
         // Assert
-        Assert.Equal($"Moon-TTS_Daemon_{Environment.UserName}", DaemonIpcProtocol.PipeName);
-        Assert.Equal($"Moon-TTS_Playback_{Environment.UserName}", DaemonIpcProtocol.PlaybackControlPipeName);
+        string user = DaemonIpcProtocol.SanitizePipeUserSegment(Environment.UserName);
+        Assert.Equal($"Moon-TTS_Daemon_{user}", DaemonIpcProtocol.PipeName);
+        Assert.Equal($"Moon-TTS_Playback_{user}", DaemonIpcProtocol.PlaybackControlPipeName);
+    }
+
+    /* Verifies pipe username sanitization removes separators, spaces, and unsafe characters */
+    [Theory]
+    [InlineData(null, "user")]
+    [InlineData("", "user")]
+    [InlineData("   ", "user")]
+    [InlineData("alice", "alice")]
+    [InlineData("../evil user/name", "evilusername")]
+    [InlineData("...", "user")]
+    [InlineData("bob_1-test.x", "bob_1-test.x")]
+    public void SanitizePipeUserSegment_StripsUnsafeCharactersAndFallsBackToUser(string? raw, string expected)
+    {
+        Assert.Equal(expected, DaemonIpcProtocol.SanitizePipeUserSegment(raw));
     }
 
     /* Verifies empty-payload daemon opcodes write the exact 5-byte header, return Array.Empty<byte>(), and leave stream position exact */
     [Theory]
     [InlineData(DaemonOpcode.AudioEnd)]
-    [InlineData(DaemonOpcode.Cancel)]
     [InlineData(DaemonOpcode.Error)]
     public async Task WriteAndReadFrameAsync_WithEmptyPayloadOpcodes_RoundTripsHeaderAndEmptyPayload(DaemonOpcode opcode)
     {

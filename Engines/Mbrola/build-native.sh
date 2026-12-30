@@ -108,11 +108,25 @@ with open(synth_path, encoding="utf-8") as f:
     c = f.read()
 
 c = c.replace("char path[sizeof(path_home)+15];", "char path[4096];", 1)
+setter_decl = """static char s_moon_mbrola_dir[4096] = {0};
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+void moon_set_mbrola_dir(const char *dir) {
+\tif (!dir) { s_moon_mbrola_dir[0] = '\\0'; return; }
+\tsnprintf(s_moon_mbrola_dir, sizeof(s_moon_mbrola_dir), "%s", dir);
+}
+"""
+marker = '#include "mbrowrap.h"'
+assert marker in c, "mbrowrap.h include in synth_mbrola.c not found"
+c = c.replace(marker, marker + "\n" + setter_decl, 1)
 target = '\tsprintf(path, "%s/mbrola/%s", path_home, mbrola_voice);'
-replacement = """\tsprintf(path, "%s/mbrola/%s", path_home, mbrola_voice);
-\tconst char *moon_mbr = getenv("MOON_MBROLA_DIR");
+replacement = """\tsnprintf(path, sizeof(path), "%s/mbrola/%s", path_home, mbrola_voice);
+\tconst char *moon_mbr = s_moon_mbrola_dir[0] ? s_moon_mbrola_dir : getenv("MOON_MBROLA_DIR");
 \tif (GetFileLength(path) <= 0 && moon_mbr && moon_mbr[0]) {
-\t\tsprintf(path, "%s/%s", moon_mbr, mbrola_voice);
+\t\tsnprintf(path, sizeof(path), "%s/%s", moon_mbr, mbrola_voice);
 \t}"""
 assert target in c, "sprintf target in synth_mbrola.c not found"
 with open(synth_path, "w", encoding="utf-8") as f:

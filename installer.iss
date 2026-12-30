@@ -16,7 +16,8 @@ AppPublisherURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll
 DisableWelcomePage=no
 OutputDir=dist
 OutputBaseFilename=MoonTTS-Setup-{#MyAppVersion}-win-x64
@@ -159,6 +160,18 @@ procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
 begin
   if ExitWithoutPrompt then
     Confirm := False;
+end;
+
+{ Gracefully stops any running background daemon before replacing installed binaries }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  CliPath: string;
+  ResultCode: Integer;
+begin
+  Result := '';
+  CliPath := ExpandConstant('{app}\mtts.exe');
+  if FileExists(CliPath) then
+    Exec(CliPath, 'daemon kill', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 { Adds app to the per-user PATH so the mtts CLI resolves from any terminal; idempotent }

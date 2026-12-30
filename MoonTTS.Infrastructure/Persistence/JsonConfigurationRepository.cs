@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using MoonTTS.Core.Utilities;
+using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Entities;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
@@ -10,27 +11,29 @@ namespace MoonTTS.Infrastructure.Persistence;
 /* File Structure:
         - JsonConfigurationRepository(IPathProvider? pathProvider)
         - LoadAll() : void
-        - SaveAppConfig(AppConfig config) : void
-        - SaveDictionary(IReadOnlyList<DictionaryEntry> entries) : void
-        - SaveProfileData(ProfileDataStore profile) : void
-        - SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) : void
-        - SaveHistory(IReadOnlyList<HistoryEntry> entries) : void
+        - SaveAppConfig(AppConfig config) : Result
+        - SaveDictionary(IReadOnlyList<DictionaryEntry> entries) : Result
+        - SaveProfileData(ProfileDataStore profile) : Result
+        - SaveHotkeys(IReadOnlyList<HotkeyEntry> entries) : Result
+        - SaveHistory(IReadOnlyList<HistoryEntry> entries) : Result
         - GetEngineConfig(ModelId model) : EngineConfig
-        - SaveEngineConfig(ModelId model, EngineConfig config) : void
+        - SaveEngineConfig(ModelId model, EngineConfig config) : Result
         - GetEngineConfigPath(ModelId model) : string
         - LoadInternal<T>(string relativePath, JsonTypeInfo<T> typeInfo) : T?
-        - SaveInternal<T>(string relativePath, T data, JsonTypeInfo<T> typeInfo) : void
-        - GetActiveProfileFolder() : string
-        - SetActiveProfile(string profileName) : void
+        - SaveInternal<T>(string relativePath, T data, JsonTypeInfo<T> typeInfo) : Result
+        - GetActiveProfileFolder(ProfileDataStore store) : string
+        - SetActiveProfile(string profileName) : Result
 */
 
 public class JsonConfigurationRepository : IConfigurationRepository
 {
+    private const int MaxLoadAttempts = 3;
+
     private readonly IPathProvider _pathProvider;
     private readonly Lock _processLock = new();
 
     public AppConfig AppConfig { get; private set; } = new();
-    public IReadOnlyList<DictionaryEntry> DictionaryEntries { get; private set; } =  new List<DictionaryEntry>();
+    public IReadOnlyList<DictionaryEntry> DictionaryEntries { get; private set; } = new List<DictionaryEntry>();
     public ProfileDataStore ProfileData { get; private set; } = new();
     public IReadOnlyList<HotkeyEntry> Hotkeys { get; private set; } = new List<HotkeyEntry>();
     public IReadOnlyList<HistoryEntry> HistoryEntries { get; private set; } = new List<HistoryEntry>();
@@ -51,34 +54,39 @@ public class JsonConfigurationRepository : IConfigurationRepository
         LoadAll();
     }
 
+    /* Loads all persisted configuration files from disk and notifies subscribers */
     public void LoadAll()
     {
         _engineConfigs.Clear();
         AppConfig = LoadInternal("settings.json", AppJsonContext.Default.AppConfig) ?? new AppConfig();
-        DictionaryEntries = LoadInternal("dictionary.json", AppJsonContext.Default.ListDictionaryEntry) 
+        DictionaryEntries = LoadInternal("dictionary.json", AppJsonContext.Default.ListDictionaryEntry)
                             ?? new List<DictionaryEntry>();
         
         string profilesPath = Path.Combine("audio", "profiles", "profiles.json");
-        ProfileData = LoadInternal(profilesPath, AppJsonContext.Default.ProfileDataStore) 
+        ProfileData = LoadInternal(profilesPath, AppJsonContext.Default.ProfileDataStore)
                             ?? new ProfileDataStore();
 
         if (ProfileData.Profiles == null || ProfileData.Profiles.Count == 0)
         {
-            ProfileData.Profiles = new List<HotkeyProfile>
+            var defaultStore = new ProfileDataStore
             {
-                new HotkeyProfile
+                ActiveProfileName = "Default",
+                Profiles = new List<HotkeyProfile>
                 {
-                    Name = "Default",
-                    FolderName = "Default"
+                    new HotkeyProfile
+                    {
+                        Name = "Default",
+                        FolderName = "Default"
+                    }
                 }
             };
-            ProfileData.ActiveProfileName = "Default";
-            SaveProfileData(ProfileData);
+            ProfileData = defaultStore;
+            SaveProfileData(defaultStore);
         }
         
-        string activeFolder = GetActiveProfileFolder();
+        string activeFolder = GetActiveProfileFolder(ProfileData);
         string hotkeysPath = Path.Combine("audio", "profiles", activeFolder, "hotkeys.json");
-        Hotkeys = LoadInternal(hotkeysPath, AppJsonContext.Default.ListHotkeyEntry) 
+        Hotkeys = LoadInternal(hotkeysPath, AppJsonContext.Default.ListHotkeyEntry)
                       ?? new List<HotkeyEntry>();
 
         string historyPath = Path.Combine("audio", "history", "history.json");
@@ -92,66 +100,97 @@ public class JsonConfigurationRepository : IConfigurationRepository
         HistoryChanged?.Invoke();
     }
 
-    public void SaveAppConfig(AppConfig config)
+    /* Atomically persists a cloned AppConfig and updates in-memory state only on success */
+    public Result SaveAppConfig(AppConfig config)
     {
-        AppConfig = config;
-        SaveInternal("settings.json", config, AppJsonContext.Default.AppConfig);
+        AppConfig snapshot = config.Clone();
+        var saveResult = SaveInternal("settings.json", snapshot, AppJsonContext.Default.AppConfig);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        AppConfig = snapshot;
         AppConfigChanged?.Invoke();
+        return Result.Success();
     }
 
-    public void SaveDictionary(IReadOnlyList<DictionaryEntry> entries)
+    /* Atomically persists dictionary entries and updates in-memory state only on success */
+    public Result SaveDictionary(IReadOnlyList<DictionaryEntry> entries)
     {
         List<DictionaryEntry> entriesList = entries.ToList();
+        var saveResult = SaveInternal("dictionary.json", entriesList, AppJsonContext.Default.ListDictionaryEntry);
+        if (saveResult.IsFailure)
+            return saveResult;
+
         DictionaryEntries = entriesList;
-        SaveInternal("dictionary.json", entriesList, AppJsonContext.Default.ListDictionaryEntry);
         DictionaryChanged?.Invoke();
+        return Result.Success();
     }
 
-    public void SaveProfileData(ProfileDataStore profile)
+    /* Atomically persists profile metadata and updates in-memory state only on success */
+    public Result SaveProfileData(ProfileDataStore profile)
     {
-        ProfileData = profile;
         string path = Path.Combine("audio", "profiles", "profiles.json");
-        SaveInternal(path, ProfileData, AppJsonContext.Default.ProfileDataStore);
+        var saveResult = SaveInternal(path, profile, AppJsonContext.Default.ProfileDataStore);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        ProfileData = profile;
         ProfilesChanged?.Invoke();
+        return Result.Success();
     }
 
-    public void SaveHotkeys(IReadOnlyList<HotkeyEntry> entries)
+    /* Atomically persists hotkeys for the active profile and updates in-memory state only on success */
+    public Result SaveHotkeys(IReadOnlyList<HotkeyEntry> entries)
     {
         List<HotkeyEntry> entriesList = entries.ToList();
-        Hotkeys = entriesList;
 
         /* Saves to the currently active subfolder */
-        string activeFolder = GetActiveProfileFolder();
+        string activeFolder = GetActiveProfileFolder(ProfileData);
         string path = Path.Combine("audio", "profiles", activeFolder, "hotkeys.json");
 
-        SaveInternal(path, entriesList, AppJsonContext.Default.ListHotkeyEntry);
+        var saveResult = SaveInternal(path, entriesList, AppJsonContext.Default.ListHotkeyEntry);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        Hotkeys = entriesList;
         HotkeysChanged?.Invoke();
+        return Result.Success();
     }
 
-    public void SaveHistory(IReadOnlyList<HistoryEntry> entries)
+    /* Atomically persists history entries and updates in-memory state only on success */
+    public Result SaveHistory(IReadOnlyList<HistoryEntry> entries)
     {
         List<HistoryEntry> entriesList = entries.ToList();
-        HistoryEntries = entriesList;
 
         string path = Path.Combine("audio", "history", "history.json");
-        SaveInternal(path, entriesList, AppJsonContext.Default.ListHistoryEntry);
+        var saveResult = SaveInternal(path, entriesList, AppJsonContext.Default.ListHistoryEntry);
+        if (saveResult.IsFailure)
+            return saveResult;
 
+        HistoryEntries = entriesList;
         HistoryChanged?.Invoke();
+        return Result.Success();
     }
 
-    /* Returns the cached per-model preferences, loading them from disk the first time */
+    /* Returns a clone of the cached per-model preferences, loading them from disk the first time */
     public EngineConfig GetEngineConfig(ModelId model)
     {
-        return _engineConfigs.GetOrAdd(model, m =>
+        var cached = _engineConfigs.GetOrAdd(model, m =>
             LoadInternal(GetEngineConfigPath(m), AppJsonContext.Default.EngineConfig) ?? new EngineConfig());
+        return cached.Clone();
     }
 
-    /* Persists the per-model preferences and notifies listeners */
-    public void SaveEngineConfig(ModelId model, EngineConfig config)
+    /* Atomically persists a clone of the per-model preferences and notifies listeners only on success */
+    public Result SaveEngineConfig(ModelId model, EngineConfig config)
     {
-        _engineConfigs[model] = config;
-        SaveInternal(GetEngineConfigPath(model), config, AppJsonContext.Default.EngineConfig);
+        EngineConfig snapshot = config.Clone();
+        var saveResult = SaveInternal(GetEngineConfigPath(model), snapshot, AppJsonContext.Default.EngineConfig);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        _engineConfigs[model] = snapshot;
         EngineConfigChanged?.Invoke();
+        return Result.Success();
     }
 
     /* Builds "engine configurations/<engine>/<model>.json" with names made safe for every OS */
@@ -162,7 +201,7 @@ public class JsonConfigurationRepository : IConfigurationRepository
         return Path.Combine("engine configurations", engineFolder, $"{modelFile}.json");
     }
 
-    /* Deserializes a JSON config file; quarantines corrupted files into a .corrupt.bak copy before falling back */
+    /* Deserializes a JSON config file, retrying transient IO failures and quarantining only malformed JSON */
     private T? LoadInternal<T>(string relativePath, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
         var dirResult = _pathProvider.GetConfigDirectory();
@@ -174,94 +213,117 @@ public class JsonConfigurationRepository : IConfigurationRepository
 
         string fullPath = Path.Combine(dirResult.Value, relativePath);
         if (!File.Exists(fullPath)) return default;
-        try
+
+        for (int attempt = 1; attempt <= MaxLoadAttempts; attempt++)
         {
-            lock (_processLock)
-            {
-                using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                return JsonSerializer.Deserialize(fs, typeInfo);
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error("JsonConfigurationRepository", $"Failed to load '{relativePath}'; backing up corrupted file", ex);
             try
             {
-                string backupPath = $"{fullPath}.corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
-                File.Copy(fullPath, backupPath, overwrite: true);
+                lock (_processLock)
+                {
+                    using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    return JsonSerializer.Deserialize(fs, typeInfo);
+                }
             }
-            catch
+            catch (JsonException ex)
             {
-                /* Ignore backup failure */
+                AppLogger.Error("JsonConfigurationRepository", $"Malformed JSON in '{relativePath}'; backing up corrupted file", ex);
+                try
+                {
+                    string backupPath = $"{fullPath}.corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
+                    File.Copy(fullPath, backupPath, overwrite: true);
+                }
+                catch
+                {
+                    /* Ignore backup failure */
+                }
+                return default;
             }
-            return default;
+            catch (IOException ex)
+            {
+                if (attempt == MaxLoadAttempts)
+                {
+                    AppLogger.Error("JsonConfigurationRepository", $"Failed to read '{relativePath}' after {MaxLoadAttempts} attempts due to IO error", ex);
+                    return default;
+                }
+
+                Thread.Sleep(attempt * 15);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("JsonConfigurationRepository", $"Unexpected error loading '{relativePath}'", ex);
+                return default;
+            }
         }
+
+        return default;
     }
 
-    /* Atomically writes JSON via a cross-process-unique temp file with flush-to-disk before rename */
-    private void SaveInternal<T>(string relativePath, T data, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+    /* Atomically writes JSON via AtomicFileWriter and returns a Result instead of throwing across boundaries */
+    private Result SaveInternal<T>(string relativePath, T data, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
         var dirResult = _pathProvider.GetConfigDirectory();
         if (dirResult.IsFailure)
         {
             AppLogger.Error("JsonConfigurationRepository", $"Failed to resolve config directory when saving '{relativePath}': {dirResult.ErrorMessage}", dirResult.Exception);
-            return;
+            return Result.Failure(dirResult.ErrorMessage ?? "Failed to resolve config directory.", dirResult.Exception);
         }
 
         string fullPath = Path.Combine(dirResult.Value, relativePath);
-        string tempPath = $"{fullPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-
         lock (_processLock)
         {
             try
             {
-                using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(fs, data, typeInfo);
-                    fs.Flush(flushToDisk: true);
-                }
-                File.Move(tempPath, fullPath, overwrite: true);
+                AtomicFileWriter.WriteAtomic(fullPath, fs => JsonSerializer.Serialize(fs, data, typeInfo));
+                return Result.Success();
             }
-            catch
+            catch (Exception ex)
             {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                throw;
+                AppLogger.Error("JsonConfigurationRepository", $"Failed to save '{relativePath}'", ex);
+                return Result.Failure($"Failed to save '{relativePath}': {ex.Message}", ex);
             }
         }
     }
 
     /* Resolves and sanitizes the active profile folder name so it stays confined inside audio/profiles/ */
-    private string GetActiveProfileFolder()
+    private static string GetActiveProfileFolder(ProfileDataStore store)
     {
-        /* Ifno profiles available returns default */
-        if (ProfileData.Profiles == null || ProfileData.Profiles.Count == 0)
+        /* If no profiles available returns default */
+        if (store.Profiles == null || store.Profiles.Count == 0)
             return "Default";
 
         /* Retrieves the profile with the matching name (case-insensitive) */
-        var activeProfile = ProfileData.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, ProfileData.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
+        var activeProfile = store.Profiles.FirstOrDefault(p =>
+            string.Equals(p.Name, store.ActiveProfileName, StringComparison.OrdinalIgnoreCase));
 
         /* Returns its sanitized folder name, or falls back to the first profile's sanitized folder. */
-        string folderName = activeProfile?.FolderName ?? ProfileData.Profiles[0].FolderName;
+        string folderName = activeProfile?.FolderName ?? store.Profiles[0].FolderName;
         return PathSanitizer.SanitizeFolderName(folderName);
     }
 
-    public void SetActiveProfile(string profileName)
+    /* Persists the newly active profile name and swaps hotkeys in memory only when persistence succeeds */
+    public Result SetActiveProfile(string profileName)
     {
-        ProfileData.ActiveProfileName = profileName;
-        
-        /* Saves the profiles.json to remember the newly active profile */
+        var updatedStore = new ProfileDataStore
+        {
+            ActiveProfileName = profileName,
+            Profiles = ProfileData.Profiles.ToList()
+        };
+
+        /* Saves profiles.json to remember the newly active profile */
         string profilesPath = Path.Combine("audio", "profiles", "profiles.json");
-        SaveInternal(profilesPath, ProfileData, AppJsonContext.Default.ProfileDataStore);
+        var saveResult = SaveInternal(profilesPath, updatedStore, AppJsonContext.Default.ProfileDataStore);
+        if (saveResult.IsFailure)
+            return saveResult;
+
+        ProfileData = updatedStore;
         ProfilesChanged?.Invoke();
         
         /* Swaps the hotkeys in memory to match the new profile */
-        string activeFolder = GetActiveProfileFolder();
+        string activeFolder = GetActiveProfileFolder(ProfileData);
         string hotkeysPath = Path.Combine("audio", "profiles", activeFolder, "hotkeys.json");
         Hotkeys = LoadInternal(hotkeysPath, AppJsonContext.Default.ListHotkeyEntry) ?? new List<HotkeyEntry>();
         
         HotkeysChanged?.Invoke();
+        return Result.Success();
     }
 }

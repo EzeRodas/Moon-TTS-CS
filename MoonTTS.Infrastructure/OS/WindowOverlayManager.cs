@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Infrastructure.OS.Linux.X11;
 using MoonTTS.Infrastructure.OS.MacOS;
@@ -17,13 +16,13 @@ public static class WindowOverlayManager
        the backend Avalonia uses there) */
     public static IWindowOverlayHelper Create()
     {
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (OperatingSystem.IsWindows())
             return new WindowsWindowOverlayHelper();
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        if (OperatingSystem.IsMacOS())
             return new MacWindowOverlayHelper();
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        if (OperatingSystem.IsLinux())
             return new X11WindowOverlayHelper();
 
         throw new PlatformNotSupportedException("OS not supported for window overlays");

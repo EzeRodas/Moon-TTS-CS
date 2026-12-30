@@ -14,9 +14,9 @@
 - Manifest declaration (`engine.json`) for the `kitten` engine (`2.0.0`) and its three Hugging Face model variants (`kitten-tts-2-pico`, `kitten-tts-2-nano`, `kitten-tts-2-mini`).
 - Parsing model-scoped `config.json` and `vocab.json` files via source-generated JSON serialization (`KittenJsonContext`).
 - Building the runtime multilingual voice catalog (`lang:key` IDs and native display names) from `config.json` entries whose ONNX graph and `.npz` archive exist on disk.
-- Zero-dependency parsing of NumPy `.npz` / `.npy` (v1 and v2) float style-embedding archives and row-clamped style-vector extraction (`NpzVoiceLoader`).
-- Native `libespeak-ng` initialization, voice switching, clause-level IPA phonemization, Misaki/KittenTTS 2.0 post-processing (`v1` and `v2`), Hindi flap rules, and `vocab.json` tokenization (`EspeakPhonemizer`).
-- Lazy per-language `InferenceSession` and voice-pack caching, session warm-up, ONNX inference, duration-tensor tail trimming, and PCM16 emission via `AudioDsp` (`KittenWorker`).
+- Zero-dependency parsing of NumPy `.npz` / `.npy` (v1 and v2) float style-embedding archives and zero-copy `ReadOnlyMemory<float>` style-vector extraction (`NpzVoiceLoader.GetStyleVectorMemory`).
+- Native `libespeak-ng` initialization, voice switching, `FormC`-normalized clause-level IPA phonemization, Misaki/KittenTTS 2.0 post-processing (`v1` and `v2`), Hindi flap rules, and `vocab.json` tokenization (`EspeakPhonemizer`).
+- 3-slot LRU `InferenceSession` cache and `_voicePackCache`, session warm-up, `RunOptions.Terminate`-backed cancellable ONNX inference, duration-tensor tail trimming, pooled PCM16 emission via `AudioDsp`, honoring `config.SampleRate`, and validating `config.DefaultLanguage` (`KittenWorker`).
 
 ### Does NOT Own
 
@@ -98,9 +98,8 @@
 
 ## 5. Concurrency, Locking, Cancellation & Lifecycle
 
-- **Session & Cache Lifecycle:** `KittenWorker` keeps at most one active `_activeSession` and one active `_activeVoices` dictionary in memory at a time. Switching ONNX graphs disposes the previous session only *after* the new session is constructed and warmed up; `LoadModelAsync` disposes the previous session before updating config state. `DisposeResources()` disposes `_activeSession` and nulls `_activeOnnxPath`, `_activeVoices`, and `_activeVoicesPath`.
-- **Phonemizer Thread Safety:** `EspeakPhonemizer` guards both one-time native library initialization (`EnsureInitialized`) and voice-switching + `espeak_TextToPhonemes` calls (`Phonemize`) under a single `s_initLock` monitor, ensuring the native global voice state cannot race across threads. Resolver registration uses `Interlocked.Exchange(ref s_resolverRegistered, 1)`.
-- **Cancellation:** `SynthesizeAsync` calls `cancellationToken.ThrowIfCancellationRequested()` before voice resolution/inference and again immediately after `_activeSession.Run(inputs)` returns. Because `session.Run` is synchronous, cancellation cannot interrupt an in-flight ONNX Runtime pass; it prevents post-inference DSP/emission or stops work before inference starts.
+- **Session & Cache Lifecycle:** `KittenWorker` keeps a 3-slot LRU cache of ONNX `InferenceSession`s alongside `_voicePackCache`, synchronized under `_sessionLock`. Switching models clears and disposes cached sessions. `DisposeResources()` clears and disposes all cached sessions.
+- **Cancellation:** `SynthesizeAsync` registers cancellation against `RunOptions.Terminate` so in-flight `session.Run` calls terminate cooperatively when cancelled.
 - **Idle / Disposal Coordination:** `KittenWorker` does not override `WaitForIdleAsync` or manage its own request queue; serialization and shutdown draining are governed by `EngineWorkerBase` ([engine-protocol.md](../engine-protocol.md)). `EspeakPhonemizer` holds static process-lifetime state and never calls `espeak_Terminate`.
 
 ## 6. Error Handling & Failure Modes
@@ -139,5 +138,5 @@
 - **Host Integration:** [`EngineCatalog` & `ExternalTtsEngine`](../infrastructure/engine-host.md) pass the prefixed `downloadFiles` (`pico_`, `nano_`, `mini_`) in `LoadModel`, consume single-chunk non-streaming `AudioChunk` output (`SupportsStreaming = false`), and surface worker error codes as `EngineWorkerException`.
 - **Implementation Notes:**
   - `NpzVoiceLoader` enforces `EmbeddingDim = 256` and accepts any row count `N`, clamping token index to `(matrix.Length / 256) - 1`.
-  - `KittenWorker` fixes `OutputSampleRate = 24000` (ignoring `KittenRepoConfig.SampleRate`), warms up `catalog[0].Language` (English-first sort) on load, and swallows non-fatal warm-up errors.
+  - `KittenWorker` honors `KittenRepoConfig.SampleRate` (falling back to `24000` when unset/non-positive), validates `config.DefaultLanguage`, warms up `catalog[0].Language` (English-first sort) on load, and rents PCM output buffers from `ArrayPool<byte>.Shared`.
   - `KittenVoices.ResolveVoice` falls back to `catalog[0]` on unmatched non-empty voice IDs (so `unknown_voice` only triggers if the catalog is empty). `EspeakPhonemizer` relies on worker process exit for native cleanup.

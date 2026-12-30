@@ -4,6 +4,7 @@ using System.Text.Json;
 using MoonTTS.Core.Services;
 using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Interfaces;
+using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Infrastructure.Daemon.DTOs;
 using MoonTTS.Infrastructure.Persistence;
 
@@ -18,8 +19,10 @@ namespace MoonTTS.Infrastructure.Daemon;
         - RunAsync(CancellationToken cancellationToken) : Task
         - HandleClientAsync(NamedPipeServerStream stream, CancellationToken cancellationToken) : Task
         - CancelActiveSynthesis() : void
-        - HandleSynthesizeAsync(Stream stream, DaemonRequest request, CancellationToken cancellationToken) : Task 
+        - HandleSynthesizeAsync(Stream stream, DaemonRequest request, CancellationToken cancellationToken) : Task
+        - CaptureConfigTimestamps() : void
         - ReloadConfigIfChanged() : void
+        - GetEngineConfigPath(string configDir, ModelId model) : string
 */
 
 public class DaemonServer
@@ -38,6 +41,8 @@ public class DaemonServer
     private long _lastActivityTick = Environment.TickCount64;
     private DateTime _lastSettingsWriteUtc = DateTime.MinValue;
     private DateTime _lastDictWriteUtc = DateTime.MinValue;
+    private DateTime _lastEngineConfigWriteUtc = DateTime.MinValue;
+    private ModelId _lastWatchedModel = ModelId.Unselected;
     private volatile bool _stopRequested;
 
     /* Initializes the background daemon server with engine provider, dictionary, settings, and path provider */
@@ -58,8 +63,9 @@ public class DaemonServer
     {
         Interlocked.Exchange(ref _lastActivityTick, Environment.TickCount64);
 
-        /* Prewarms the model when the daemon spawns */
+        /* Prewarms the model when the daemon spawns and seeds file timestamps so the first request skips redundant reload */
         await _engineProvider.GetEngineAsync(cancellationToken).ConfigureAwait(false);
+        CaptureConfigTimestamps();
         using var timerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _ = Task.Run(async () =>
         {
@@ -82,6 +88,7 @@ public class DaemonServer
             }
         });
 
+        int backoffMs = 50;
         while (!cancellationToken.IsCancellationRequested && !_stopRequested)
         {
             NamedPipeServerStream? serverPipe = null;
@@ -104,10 +111,12 @@ public class DaemonServer
                 }
                 catch (OperationCanceledException)
                 {
+                    backoffMs = 50;
                     await serverPipe.DisposeAsync().ConfigureAwait(false);
                     continue;
                 }
 
+                backoffMs = 50;
                 NamedPipeServerStream acceptedPipe = serverPipe;
                 serverPipe = null;
                 _ = Task.Run(() => HandleClientAsync(acceptedPipe, cancellationToken), cancellationToken);
@@ -118,10 +127,21 @@ public class DaemonServer
                     await serverPipe.DisposeAsync().ConfigureAwait(false);
                 break;
             }
-            catch
+            catch (Exception ex)
             {
                 if (serverPipe != null)
                     await serverPipe.DisposeAsync().ConfigureAwait(false);
+
+                AppLogger.Warning("DaemonServer", $"Named pipe accept error (retrying in {backoffMs}ms): {ex.Message}");
+                try
+                {
+                    await Task.Delay(backoffMs, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                backoffMs = Math.Min(backoffMs * 2, 2000);
             }
         }
         timerCts.Cancel();
@@ -180,6 +200,7 @@ public class DaemonServer
 
                 case DaemonIpcProtocol.ActionStatus:
                 {
+                    ReloadConfigIfChanged();
                     int elapsed = (int)((Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick)) / 1000);
                     var response = new DaemonResponse
                     {
@@ -264,7 +285,19 @@ public class DaemonServer
             var targetModel = _settingsManager.CurrentAppConfig.ActiveModel;
             if (_engineProvider.CurrentModel != targetModel)
             {
-                await _engineProvider.SetEngineAsync(targetModel, linkedToken).ConfigureAwait(false);
+                var switchResult = await _engineProvider.SetEngineAsync(targetModel, linkedToken).ConfigureAwait(false);
+                if (switchResult.IsFailure)
+                {
+                    var switchFailResponse = new DaemonResponse
+                    {
+                        Success = false,
+                        ErrorMessage = switchResult.ErrorMessage ?? "Failed to switch TTS model."
+                    };
+                    byte[] switchFailJson = JsonSerializer.SerializeToUtf8Bytes(switchFailResponse, AppJsonContext.Default.DaemonResponse);
+                    await DaemonIpcProtocol.WriteFrameAsync(stream, DaemonOpcode.Response, switchFailJson, linkedToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
             }
 
             var engine = await _engineProvider.GetEngineAsync(linkedToken).ConfigureAwait(false);
@@ -346,8 +379,8 @@ public class DaemonServer
         }
     }
 
-    /* Reloads repository config only when settings.json or dictionary.json changed on disk */
-    private void ReloadConfigIfChanged()
+    /* Seeds initial file timestamps for settings.json, dictionary.json, and active model EngineConfig */
+    private void CaptureConfigTimestamps()
     {
         var configDirResult = _pathProvider.GetConfigDirectory();
         if (configDirResult.IsFailure)
@@ -356,15 +389,56 @@ public class DaemonServer
         string configDir = configDirResult.Value;
         string settingsPath = Path.Combine(configDir, "settings.json");
         string dictPath = Path.Combine(configDir, "dictionary.json");
+        ModelId activeModel = _settingsManager.CurrentAppConfig.ActiveModel;
+        string engineConfigPath = GetEngineConfigPath(configDir, activeModel);
+
+        _lastSettingsWriteUtc = File.Exists(settingsPath) ? File.GetLastWriteTimeUtc(settingsPath) : DateTime.MinValue;
+        _lastDictWriteUtc = File.Exists(dictPath) ? File.GetLastWriteTimeUtc(dictPath) : DateTime.MinValue;
+        _lastWatchedModel = activeModel;
+        _lastEngineConfigWriteUtc = File.Exists(engineConfigPath) ? File.GetLastWriteTimeUtc(engineConfigPath) : DateTime.MinValue;
+    }
+
+    /* Reloads repository config when settings.json, dictionary.json, or the active model's EngineConfig changes */
+    internal void ReloadConfigIfChanged()
+    {
+        var configDirResult = _pathProvider.GetConfigDirectory();
+        if (configDirResult.IsFailure)
+            return;
+
+        string configDir = configDirResult.Value;
+        string settingsPath = Path.Combine(configDir, "settings.json");
+        string dictPath = Path.Combine(configDir, "dictionary.json");
+        ModelId activeModel = _settingsManager.CurrentAppConfig.ActiveModel;
+        string engineConfigPath = GetEngineConfigPath(configDir, activeModel);
 
         DateTime settingsWrite = File.Exists(settingsPath) ? File.GetLastWriteTimeUtc(settingsPath) : DateTime.MinValue;
         DateTime dictWrite = File.Exists(dictPath) ? File.GetLastWriteTimeUtc(dictPath) : DateTime.MinValue;
+        DateTime engineWrite = File.Exists(engineConfigPath) ? File.GetLastWriteTimeUtc(engineConfigPath) : DateTime.MinValue;
 
-        if (settingsWrite != _lastSettingsWriteUtc || dictWrite != _lastDictWriteUtc)
+        if (settingsWrite != _lastSettingsWriteUtc
+            || dictWrite != _lastDictWriteUtc
+            || activeModel != _lastWatchedModel
+            || engineWrite != _lastEngineConfigWriteUtc)
         {
             _lastSettingsWriteUtc = settingsWrite;
             _lastDictWriteUtc = dictWrite;
             _settingsManager.ReloadAppConfig();
+
+            /* Re-read active model after reload so we track the newly selected model's config timestamp */
+            ModelId reloadedModel = _settingsManager.CurrentAppConfig.ActiveModel;
+            string reloadedEngineConfigPath = GetEngineConfigPath(configDir, reloadedModel);
+            _lastWatchedModel = reloadedModel;
+            _lastEngineConfigWriteUtc = File.Exists(reloadedEngineConfigPath)
+                ? File.GetLastWriteTimeUtc(reloadedEngineConfigPath)
+                : DateTime.MinValue;
         }
+    }
+
+    /* Resolves the active model's per-model EngineConfig JSON path matching JsonConfigurationRepository */
+    private static string GetEngineConfigPath(string configDir, ModelId model)
+    {
+        string engineFolder = model.IsUnselected ? "unselected" : PathSanitizer.SanitizeFolderName(model.EngineId);
+        string modelFile = model.IsUnselected ? "unselected" : PathSanitizer.SanitizeFolderName(model.ModelName);
+        return Path.Combine(configDir, "engine configurations", engineFolder, $"{modelFile}.json");
     }
 }

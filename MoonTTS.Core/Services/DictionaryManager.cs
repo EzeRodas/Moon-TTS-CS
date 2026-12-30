@@ -28,6 +28,7 @@ public class DictionaryManager
         Dictionary<string, string> IgnoreCaseReplacements);
 
     private readonly IConfigurationRepository _repo;
+    private readonly Lock _mutationLock = new();
     private volatile CompiledDictionary _compiled = new(
         null,
         new Dictionary<string, string>(StringComparer.Ordinal),
@@ -54,9 +55,6 @@ public class DictionaryManager
             return Result.Failure("Original word cannot be empty.");
         if (string.IsNullOrWhiteSpace(spelling))
             return Result.Failure("Replacement spelling cannot be empty.");
-        if (_repo.DictionaryEntries.Count >= AppConstants.MaxDictionaryEntries)
-            return Result.Failure($"Dictionary has reached its maximum limit of {AppConstants.MaxDictionaryEntries} entries.");
-
 
         string trimmedOriginal = TrimString(original.Trim(), MaxLength);
         string trimmedSpelling = TrimString(spelling.Trim(), MaxLength);
@@ -66,30 +64,30 @@ public class DictionaryManager
         if (string.IsNullOrWhiteSpace(trimmedSpelling))
             return Result.Failure("Replacement spelling cannot be empty.");
 
-        if (HasConflictingEntry(_repo.DictionaryEntries, trimmedOriginal, caseSensitive, excludeId: null))
-            return Result.Failure($"An entry for '{trimmedOriginal}' already exists.");
-
-        var entries = _repo.DictionaryEntries.ToList();
-        entries.Add(new DictionaryEntry
+        lock (_mutationLock)
         {
-            Id = Guid.NewGuid(),
-            Original = trimmedOriginal,
-            Spelling = trimmedSpelling,
-            CaseSensitive = caseSensitive
-        });
+            if (_repo.DictionaryEntries.Count >= AppConstants.MaxDictionaryEntries)
+                return Result.Failure($"Dictionary has reached its maximum limit of {AppConstants.MaxDictionaryEntries} entries.");
 
-        _repo.SaveDictionary(entries);
-        return Result.Success();
+            if (HasConflictingEntry(_repo.DictionaryEntries, trimmedOriginal, caseSensitive, excludeId: null))
+                return Result.Failure($"An entry for '{trimmedOriginal}' already exists.");
+
+            var entries = _repo.DictionaryEntries.ToList();
+            entries.Add(new DictionaryEntry
+            {
+                Id = Guid.NewGuid(),
+                Original = trimmedOriginal,
+                Spelling = trimmedSpelling,
+                CaseSensitive = caseSensitive
+            });
+
+            return _repo.SaveDictionary(entries);
+        }
     }
 
     /* Searches for the corresponding ID, modifies it, and updates the list */
     public Result UpdateEntry(Guid id, string original, string spelling, bool caseSensitive)
     {
-        /* Error checking */
-        List<DictionaryEntry> entries = _repo.DictionaryEntries.ToList();
-        var entry = entries.FirstOrDefault(d => d.Id == id);
-        if (entry == null)
-            return Result.Failure($"Dictionary entry with id {id} was not found.");
         if (string.IsNullOrWhiteSpace(original))
             return Result.Failure("Original word cannot be empty.");
         if (string.IsNullOrWhiteSpace(spelling))
@@ -102,30 +100,39 @@ public class DictionaryManager
         if (string.IsNullOrWhiteSpace(trimmedSpelling))
             return Result.Failure("Replacement spelling cannot be empty.");
 
-        if (HasConflictingEntry(entries, trimmedOriginal, caseSensitive, excludeId: id))
-            return Result.Failure($"Another entry for '{trimmedOriginal}' already exists.");
+        lock (_mutationLock)
+        {
+            List<DictionaryEntry> entries = _repo.DictionaryEntries.ToList();
+            var entry = entries.FirstOrDefault(d => d.Id == id);
+            if (entry == null)
+                return Result.Failure($"Dictionary entry with id {id} was not found.");
 
-        entry.Original = trimmedOriginal;
-        entry.Spelling = trimmedSpelling;
-        entry.CaseSensitive = caseSensitive;
+            if (HasConflictingEntry(entries, trimmedOriginal, caseSensitive, excludeId: id))
+                return Result.Failure($"Another entry for '{trimmedOriginal}' already exists.");
 
-        _repo.SaveDictionary(entries);
-        return Result.Success();
+            entry.Original = trimmedOriginal;
+            entry.Spelling = trimmedSpelling;
+            entry.CaseSensitive = caseSensitive;
+
+            return _repo.SaveDictionary(entries);
+        }
     }
 
     /* Searches for the ID and deletes it */
     public Result DeleteEntry(Guid id)
     {
-        List<DictionaryEntry> entries = _repo.DictionaryEntries.ToList();
-        var entry = entries.FirstOrDefault(d => d.Id == id);
-        if (entry == null)
+        lock (_mutationLock)
         {
-            return Result.Failure($"Dictionary entry with id {id} was not found.");
+            List<DictionaryEntry> entries = _repo.DictionaryEntries.ToList();
+            var entry = entries.FirstOrDefault(d => d.Id == id);
+            if (entry == null)
+            {
+                return Result.Failure($"Dictionary entry with id {id} was not found.");
+            }
+            entries.Remove(entry);
+
+            return _repo.SaveDictionary(entries);
         }
-        entries.Remove(entry);
-        
-        _repo.SaveDictionary(entries);
-        return Result.Success();
     }
 
     /* Replaces matching dictionary terms in O(1) per match against an immutable compiled snapshot */

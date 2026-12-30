@@ -48,16 +48,16 @@ Deep-dive contracts, invariants, concurrency rules, and failure modes for every 
 
 ### Frontends (`MoonTTS.CLI` & `MoonTTS.Avalonia`)
 - **CLI:** [`MoonTTS.CLI` (`mtts`)](modules/cli.md) — `System.CommandLine` command tree (`play`, `pause`, `stop`, `model`, `voice`, `output`, `mic`, `daemon`) and responsive `Terminal` UI.
-- **Avalonia — Shell & Services:** [Avalonia Shell, Views & Services](modules/avalonia/shell-and-services.md) — `Program`, `App`, `ViewLocator`, `MainWindow`, `SettingsWindow`, `WindowService`, `LocalizationService`, `SingleInstanceService`, and bundled locales.
+- **Avalonia — Shell & Services:** [Avalonia Shell, Views & Services](modules/avalonia/shell-and-services.md) — `Program`, `App`, `MainWindow` (`780 × 60`), `SettingsWindow`, `Styles/SettingsTheme.axaml`, `WindowService`, `TransientStatusBanner`, `LocalizationService`, `SingleInstanceService`, and bundled locales.
 - **Avalonia — ViewModels:** [Avalonia ViewModels](modules/avalonia/viewmodels.md) — `ViewModelBase`, `MainViewModel`, `SettingsViewModel`, and child ViewModels (`Dictionary`, `History`, `Hotkeys`, `EngineManagement`).
 
 ### Out-of-Process Engine Workers (`Engines/`)
 - **Kitten:** [KittenTTS 2.0 ONNX Worker](modules/engines/kitten.md) — Multilingual ONNX worker, `NpzVoiceLoader`, `EspeakPhonemizer`, and `config.json`/`vocab.json` loading.
 - **Kokoro:** [Kokoro ONNX Worker](modules/engines/kokoro.md) — `KokoroSharp`/ONNX worker, voice catalog, and `PruneUnusedKokoroVoices` build target.
-- **MBROLA:** [eSpeak NG + MBROLA Diphone Worker](modules/engines/mbrola.md) — Native `libespeak-ng` + MBROLA P/Invoke worker, Catmull-Rom cubic resampling, and cross-platform native build scripts.
+- **MBROLA:** [eSpeak NG + MBROLA Diphone Worker](modules/engines/mbrola.md) — Native `libespeak-ng` + MBROLA `[LibraryImport]` worker, 8-tap Lanczos-4 windowed-sinc resampling, and cross-platform native build scripts.
 
 ---
 
 ## 4. Testing & Verification
 
-- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture with OS-aware automatic filtering (`1,249` passing tests on Linux with `0 Skipped`, plus Windows and macOS host suites), hand-written AOT-safe fakes, compile-linked pure C# engine tests, multi-OS CI matrix, and Stryker.NET 5.2.0 mutation-testing workflow.
+- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture with OS-aware automatic filtering (`1,297` passing tests on Linux with `0 Skipped`, plus Windows and macOS host suites), hand-written AOT-safe fakes, compile-linked pure C# engine tests, multi-OS CI matrix, and Stryker.NET 5.2.0 mutation-testing workflow.
