@@ -106,7 +106,7 @@ dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj --no-build
 - **Dynamic Paths (`IPathProvider`):** Path resolution and sanitization independent of hardcoded user directories.
 - **Dynamic Audio Formats:** `AudioFormat` and `FormatReader` header inspection rather than hardcoded sample rates.
 - **Binary IPC Framing:** `DaemonIpcProtocol` and `EngineIpcProtocol` raw PCM framing without Base64 JSON embedding.
-- **Resolved Defect History:** **1,312** tests pass on Linux with **0 Skipped**, 0 warnings, and 0 errors (plus compiled Windows and macOS host suites verified via `.github/workflows/tests.yml`), covering the 63 previously tracked `KnownBug` defects (71 failing cases), 6 mutation-hardening fixes, all 41/41 audit findings across Waves A–E, `ARCH-02`, `ARCH-03`, `SEC-01` (manifest SHA-256 integrity), and `SEC-04` (direct ONNX Kokoro worker).
+- **Resolved Defect History:** **1,313** tests pass on Linux with **0 Skipped**, 0 warnings, and 0 errors (plus compiled Windows and macOS host suites verified via `.github/workflows/tests.yml`), covering the 63 previously tracked `KnownBug` defects (71 failing cases), 6 mutation-hardening fixes, all 41/41 audit findings across Waves A–E, `ARCH-02`, `ARCH-03`, `SEC-01` (manifest SHA-256 integrity), `SEC-04` (direct ONNX Kokoro worker), and the `SpeechPipeline` queue-epoch `Stop()` race fix.
 
 ---
 

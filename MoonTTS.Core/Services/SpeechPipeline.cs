@@ -97,12 +97,14 @@ public class SpeechPipeline : ISpeechPipeline
 
         bool useQueue = options.EnablePlayback && _settingsManager.CurrentAppConfig.QueueSpeech;
         bool queueAcquired = false;
-        CancellationTokenSource? waitCts = null;
+        CancellationTokenSource? capturedQueueCts = null;
         if (useQueue)
         {
+            CancellationTokenSource waitCts;
             lock (_sessionLock)
             {
-                waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _queueCts.Token);
+                capturedQueueCts = _queueCts;
+                waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, capturedQueueCts.Token);
             }
 
             try
@@ -122,6 +124,14 @@ public class SpeechPipeline : ISpeechPipeline
         CancellationTokenSource sessionCts;
         lock (_sessionLock)
         {
+            /* If Stop() rotated _queueCts while this waiter was waking up from _queueLock.WaitAsync,
+               abort cleanly instead of promoting the stale queued utterance onto the fresh queue epoch */
+            if (useQueue && (!ReferenceEquals(capturedQueueCts, _queueCts) || cancellationToken.IsCancellationRequested))
+            {
+                _queueLock.Release();
+                return Result<SpeechResult>.Failure(CancelledMessage);
+            }
+
             /* Cancel-only on previous session; each session owns and disposes its own CTS in finally */
             if (!useQueue)
                 _activeCts?.Cancel();
@@ -563,8 +573,13 @@ public class SpeechPipeline : ISpeechPipeline
             IsSpeaking = false;
             IsPaused = false;
         }
-        activeCtsToCancel?.Cancel();
+        /* Cancel queued waiters and linked active session via oldQueueCts first so releasing _queueLock cannot wake a stale waiter */
         oldQueueCts.Cancel();
+        if (activeCtsToCancel != null)
+        {
+            try { activeCtsToCancel.Cancel(); }
+            catch (ObjectDisposedException) { /* Active session already unwound and disposed its CTS */ }
+        }
         oldQueueCts.Dispose();
         _audioPlayer.Stop();
         if (changed)

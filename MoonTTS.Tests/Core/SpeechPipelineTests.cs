@@ -64,6 +64,7 @@ namespace MoonTTS.Tests.Core;
             - Stop_WhileSpeakingAndNotPaused_RaisesPlaybackStateChangedSynchronously()
             - Stop_WhilePaused_ClearsPausedAndSpeakingState()
             - Stop_WhileQueuedCallIsWaiting_CancelsWaitingCallImmediately()
+            - Stop_WhileQueuedCallsAreWaiting_RepeatedCyclesNeverPromoteStaleWaiter()
             - SpeakAsync_WithQueueEnabled_SerializesConcurrentCalls()
             - SpeakAsync_WhenInterruptedByNewSession_PreviousCancellationDoesNotStopNewPlayback()
             - SpeakAsync_WithVoiceOptionOverride_AppliesVoiceToEngine()
@@ -1057,6 +1058,50 @@ public sealed class SpeechPipelineTests : IDisposable
         Assert.Equal(SpeechPipeline.CancelledMessage, secondResult.ErrorMessage);
         Assert.False(_pipeline.IsSpeaking);
         Assert.False(_pipeline.IsPaused);
+    }
+
+    /* Verifies repeated Stop calls with multiple queued waiters never promote a stale waiter onto the next queue epoch */
+    [Fact]
+    public async Task Stop_WhileQueuedCallsAreWaiting_RepeatedCyclesNeverPromoteStaleWaiter()
+    {
+        // Arrange
+        _repo.AppConfig.QueueSpeech = true;
+        var options = new SpeechOptions { RecordHistory = false };
+
+        for (int cycle = 0; cycle < 25; cycle++)
+        {
+            int streamEntries = 0;
+            var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _player.OnStreamPcmAsync = async (chunks, _, ct) =>
+            {
+                Interlocked.Increment(ref streamEntries);
+                firstEntered.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+                await DrainAsync(chunks, ct);
+                return Result.Success();
+            };
+
+            int baseCalls = _provider.GetEngineCallCount;
+            var first = SpeakAsync($"Cycle {cycle} first.", options);
+            await firstEntered.Task.WaitAsync(TestTimeout);
+            var second = SpeakAsync($"Cycle {cycle} second.", options);
+            var third = SpeakAsync($"Cycle {cycle} third.", options);
+            await WaitUntilAsync(() => _provider.GetEngineCallCount >= baseCalls + 3);
+
+            // Act
+            _pipeline.Stop();
+            var r1 = await first;
+            var r2 = await second;
+            var r3 = await third;
+
+            // Assert
+            Assert.Equal(1, Volatile.Read(ref streamEntries));
+            Assert.Equal(SpeechPipeline.CancelledMessage, r1.ErrorMessage);
+            Assert.Equal(SpeechPipeline.CancelledMessage, r2.ErrorMessage);
+            Assert.Equal(SpeechPipeline.CancelledMessage, r3.ErrorMessage);
+            Assert.False(_pipeline.IsSpeaking);
+            Assert.False(_pipeline.IsPaused);
+        }
     }
 
     /* Verifies queue mode runs a second concurrent call only after the first finished instead of interrupting it */
