@@ -41,9 +41,6 @@
     <Compile Include="..\Engines\Kokoro\KokoroVoices.cs" Link="EngineSources\Kokoro\KokoroVoices.cs" />
     <Compile Include="..\Engines\Kokoro\KokoroTokenizer.cs" Link="EngineSources\Kokoro\KokoroTokenizer.cs" />
     <Compile Include="..\Engines\Kokoro\KokoroVoiceLoader.cs" Link="EngineSources\Kokoro\KokoroVoiceLoader.cs" />
-    <Compile Include="..\Engines\Mbrola\MbrolaVoices.cs" Link="EngineSources\Mbrola\MbrolaVoices.cs" />
-    <Compile Include="..\Engines\Mbrola\EspeakMbrolaNative.cs" Link="EngineSources\Mbrola\EspeakMbrolaNative.cs" />
-    <Compile Include="..\Engines\Mbrola\MbrolaWorker.cs" Link="EngineSources\Mbrola\MbrolaWorker.cs" />
     <Compile Include="..\Engines\Sano\SanoModelConfig.cs" Link="EngineSources\Sano\SanoModelConfig.cs" />
     <Compile Include="..\Engines\Sano\SanoVoices.cs" Link="EngineSources\Sano\SanoVoices.cs" />
     <Compile Include="..\Engines\Sano\SanoPhonemizer.cs" Link="EngineSources\Sano\SanoPhonemizer.cs" />

@@ -1,7 +1,7 @@
 # Moon-TTS: Out-of-Process Engine Architecture & IPC Specification
 
 > **Document Version:** 1.1.0  
-> **Status:** Implemented (host: [`MoonTTS.Engine.Protocol`](modules/engine-protocol.md) + [`MoonTTS.Infrastructure/Tts`](modules/infrastructure/engine-host.md), reference workers: [`Engines/Kokoro`](modules/engines/kokoro.md), [`Engines/Kitten`](modules/engines/kitten.md), [`Engines/Mbrola`](modules/engines/mbrola.md))  
+> **Status:** Implemented (host: [`MoonTTS.Engine.Protocol`](modules/engine-protocol.md) + [`MoonTTS.Infrastructure/Tts`](modules/infrastructure/engine-host.md), reference workers: [`Engines/Kokoro`](modules/engines/kokoro.md), [`Engines/Kitten`](modules/engines/kitten.md), [`Engines/Sano`](modules/engines/sano.md))  
 > **Domain:** Local Accessibility & Speech Synthesis Platform  
 > **See also:** [Implementing Engines Guide](guides/Implementing-Engines.md) · [Cross-Cutting IPC Architecture](architecture/ipc-protocols.md)
 

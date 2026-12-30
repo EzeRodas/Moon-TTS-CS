@@ -2,7 +2,7 @@
 
 > **Project / Scope:** `MoonTTS.Engine.Protocol` ([`MoonTTS.Engine.Protocol.csproj`](../../MoonTTS.Engine.Protocol/MoonTTS.Engine.Protocol.csproj)) — dependency-free binary IPC contract, on-disk engine manifest DTOs, AOT JSON serialization context, shared worker host (`EngineWorkerBase` / `EngineWorkerRunner`), and PCM DSP utilities.
 > **Target Doc:** `docs/modules/engine-protocol.md`
-> **Inbound Consumers:** Host engine process/adapter layer ([`infrastructure/engine-host.md`](infrastructure/engine-host.md)), out-of-process C# engine workers ([`engines/kokoro.md`](engines/kokoro.md), [`engines/mbrola.md`](engines/mbrola.md), [`engines/kitten.md`](engines/kitten.md)), and protocol unit tests ([`../testing.md`](../testing.md)).
+> **Inbound Consumers:** Host engine process/adapter layer ([`infrastructure/engine-host.md`](infrastructure/engine-host.md)), out-of-process C# engine workers ([`engines/kokoro.md`](engines/kokoro.md), [`engines/kitten.md`](engines/kitten.md), [`engines/sano.md`](engines/sano.md)), and protocol unit tests ([`../testing.md`](../testing.md)).
 > **Outbound Dependencies:** None (`.NET 10.0` BCL only; zero `ProjectReference`s and zero NuGet `PackageReference`s).
 
 ---
@@ -20,7 +20,7 @@
 - **Domain entities, `Result` / `Result<T>`, or `ITtsEngine` abstractions:** Owned by [`MoonTTS.Domain`](domain.md). `MoonTTS.Engine.Protocol` intentionally avoids referencing the domain layer so standalone workers stay decoupled from host internals.
 - **Host-side child process spawning, discovery, model downloading, or `ITtsEngine` bridging (`EngineProcess`, `ExternalTtsEngine`, `EngineCatalog`):** Owned by [`infrastructure/engine-host.md`](infrastructure/engine-host.md).
 - **Daemon-to-CLI binary IPC (`DaemonIpcProtocol` / `DaemonOpcode`):** Separate protocol owned by the CLI/Infrastructure host layers.
-- **Model inference, ONNX Runtime, eSpeak NG / MBROLA bindings, or voice catalogs:** Owned by each standalone worker ([`engines/kokoro.md`](engines/kokoro.md), [`engines/mbrola.md`](engines/mbrola.md), [`engines/kitten.md`](engines/kitten.md)).
+- **Model inference, ONNX Runtime, eSpeak NG bindings, or voice catalogs:** Owned by each standalone worker ([`engines/kokoro.md`](engines/kokoro.md), [`engines/kitten.md`](engines/kitten.md), [`engines/sano.md`](engines/sano.md)).
 
 ---
 

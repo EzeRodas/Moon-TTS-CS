@@ -3,7 +3,7 @@
 > - **Project / Scope:** `Engines/Sano` (`MoonTTS.Engine.Sano.csproj`, executable `sano-worker`, Native AOT, intentionally excluded from `MoonTTS.slnx`)
 > - **Target Doc:** `docs/modules/engines/sano.md`
 > - **Inbound Consumers:** Out-of-process host via `EngineWorkerRunner` / `ExternalTtsEngine` (see [engine-host.md](../infrastructure/engine-host.md)) and the binary IPC contract in [engine-protocol.md](../engine-protocol.md)
-> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Native/espeak-ng`; see [mbrola.md](mbrola.md)), and sibling workers ([kokoro.md](kokoro.md), [kitten.md](kitten.md))
+> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Native/espeak-ng`), and sibling workers ([kokoro.md](kokoro.md), [kitten.md](kitten.md))
 
 ---
 

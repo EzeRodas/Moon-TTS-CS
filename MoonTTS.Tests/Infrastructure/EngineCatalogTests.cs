@@ -594,7 +594,7 @@ public sealed class EngineCatalogTests : IDisposable
             dir = Directory.GetParent(dir)?.FullName;
 
         Assert.NotNull(dir);
-        string[] engineFolders = ["Kokoro", "Kitten", "Mbrola"];
+        string[] engineFolders = ["Kokoro", "Kitten", "Sano"];
         int totalFilesVerified = 0;
 
         foreach (string folder in engineFolders)

@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2 (UCRT64) for libespeak-ng + MBROLA
+      - name: Setup MSYS2 (UCRT64) for libespeak-ng
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -31,7 +31,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-toolchain
 
-      - name: Build libespeak-ng.dll (with in-memory MBROLA) and espeak-ng-data
+      - name: Build libespeak-ng.dll and espeak-ng-data
         shell: msys2 {0}
         run: bash Engines/Native/espeak-ng/build-native.sh
 
@@ -55,16 +55,13 @@ jobs:
           echo "VERSION=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Publish Desktop GUI (Native AOT)
-        run: dotnet publish MoonTTS.Avalonia/MoonTTS.Avalonia.csproj -c Release -r win-x64 -o dist/app
+        run: dotnet publish MoonTTS.Avalonia/MoonTTS.Avalonia.csproj -c Release -r win-x64 -o dist/app -p:BundleEngineWorkers=false
 
       - name: Publish CLI & Daemon (Native AOT)
         run: dotnet publish MoonTTS.CLI/MoonTTS.CLI.csproj -c Release -r win-x64 -o dist/app
 
       - name: Publish Kokoro Engine Worker (Native AOT)
         run: dotnet publish Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj -c Release -r win-x64 -o dist/engines/Kokoro
-
-      - name: Publish Mbrola Engine Worker (Native AOT)
-        run: dotnet publish Engines/Mbrola/MoonTTS.Engine.Mbrola.csproj -c Release -r win-x64 -o dist/engines/Mbrola
 
       - name: Publish Kitten Engine Worker (Native AOT)
         run: dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r win-x64 -o dist/engines/Kitten

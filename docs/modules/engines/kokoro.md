@@ -21,7 +21,7 @@
 ### Does NOT Own
 - Binary frame I/O, stdout-to-stderr redirection, message dispatch loop, or `EngineWorkerBase` / `EngineWorkerRunner` lifecycle — owned by [Engine Protocol](../engine-protocol.md).
 - Worker process spawning, IPC client management, model downloading, or `voices.json` caching — owned by [Engine Host](../infrastructure/engine-host.md).
-- Sibling engine worker implementations — see [Kitten](kitten.md) and [MBROLA](mbrola.md).
+- Sibling engine worker implementations — see [Kitten](kitten.md) and [Sano](sano.md).
 - Audio playback, resampling, or queuing of returned PCM chunks.
 
 ---
@@ -103,4 +103,4 @@
 ## 8. Cross-References & Implementation Notes
 
 - **Protocol & Guides:** See [`IPC-engine-model.md`](../../IPC-engine-model.md), [Implementing Engines Guide](../../guides/Implementing-Engines.md), and [Building Guide](../../guides/Building.md).
-- **Direct Unit Tests:** `KokoroVoices.cs`, `KokoroTokenizer.cs`, and `KokoroVoiceLoader.cs` are compile-linked directly into `MoonTTS.Tests` (`KokoroAndMbrolaTests.cs`, `KokoroDirectOnnxTests.cs`).
+- **Direct Unit Tests:** `KokoroVoices.cs`, `KokoroTokenizer.cs`, and `KokoroVoiceLoader.cs` are compile-linked directly into `MoonTTS.Tests` (`KokoroVoicesTests.cs`, `KokoroDirectOnnxTests.cs`).

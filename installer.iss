@@ -38,8 +38,7 @@ WelcomeLabel2=This installer sets up {#MyAppName}, a lightweight local Text-to-S
 Name: "core"; Description: "Moon-TTS Application & CLI"; Types: full compact custom; Flags: fixed
 Name: "engines\kokoro"; Description: "Kokoro ONNX Neural Engine"; Types: full compact
 Name: "engines\kitten"; Description: "Kitten TTS Lightweight ONNX Engine"; Types: full
-Name: "engines\mbrola"; Description: "MBROLA Multilingual Diphone Engine"; Types: full
-Name: "engines\sano"; Description: "sanoTTS Ultra-Lightweight Streaming Engine"; Types: full
+Name: "engines\sano"; Description: "sanoTTS Ultra-Lightweight Streaming Engine"; Types: full compact
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -49,7 +48,6 @@ Name: "startupicon"; Description: "Start {#MyAppName} automatically when Windows
 ; Clear cached voices.json files on install/update so updated engines regenerate fresh voice catalogs
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Kokoro\voices.json"; Components: engines\kokoro
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Kitten\voices.json"; Components: engines\kitten
-Type: files; Name: "{userappdata}\Moon-TTS\engines\Mbrola\voices.json"; Components: engines\mbrola
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Sano\voices.json"; Components: engines\sano
 
 [Files]
@@ -59,7 +57,6 @@ Source: "dist\app\*"; DestDir: "{app}"; Components: core; Excludes: "*.pdb,*.dbg
 ; Engine workers installed to %APPDATA%\Moon-TTS\engines
 Source: "dist\engines\Kokoro\*"; DestDir: "{userappdata}\Moon-TTS\engines\Kokoro"; Components: engines\kokoro; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\engines\Kitten\*"; DestDir: "{userappdata}\Moon-TTS\engines\Kitten"; Components: engines\kitten; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "dist\engines\Mbrola\*"; DestDir: "{userappdata}\Moon-TTS\engines\Mbrola"; Components: engines\mbrola; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\engines\Sano\*"; DestDir: "{userappdata}\Moon-TTS\engines\Sano"; Components: engines\sano; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -218,8 +215,8 @@ begin
   begin
     if MsgBox(
       'The Kokoro and Kitten ONNX speech engines require the Microsoft Visual C++ 2015-2022 Redistributable (x64), which was not detected on this computer.' + #13#10#13#10 +
-      'Would you like Setup to download the official installer directly from Microsoft and launch it now so you can review Microsoft''s license agreement and install it?' + #13#10#13#10 +
-      '(If you choose No, Moon-TTS will still install and MBROLA / sanoTTS will work, but Kokoro and Kitten will require installing the Visual C++ Redistributable later.)',
+      'Would you like Setup to download the official installer directly from Microsoft and launch it?' + #13#10#13#10 +
+      '(If you choose No, Moon-TTS will still install and sanoTTS will work, but Kokoro and Kitten will require installing the Visual C++ Redistributable later.)',
       mbConfirmation,
       MB_YESNO
     ) = IDYES then

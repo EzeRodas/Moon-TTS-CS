@@ -3,7 +3,7 @@
 > - **Project / Scope:** `Engines/Kitten` (`MoonTTS.Engine.Kitten.csproj`, executable `kitten-worker`, Native AOT, intentionally excluded from `MoonTTS.slnx`)
 > - **Target Doc:** `docs/modules/engines/kitten.md`
 > - **Inbound Consumers:** Out-of-process host via `EngineWorkerRunner` / `ExternalTtsEngine` (see [engine-host.md](../infrastructure/engine-host.md)) and the binary IPC contract in [engine-protocol.md](../engine-protocol.md)
-> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, `Microsoft.ML.OnnxRuntime` (`1.22.0`), native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Native/espeak-ng`; see [mbrola.md](mbrola.md)), and sibling worker context in [kokoro.md](kokoro.md)
+> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, `Microsoft.ML.OnnxRuntime` (`1.22.0`), native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Native/espeak-ng`), and sibling workers ([kokoro.md](kokoro.md), [sano.md](sano.md))
 
 ## 1. Purpose & Boundaries
 
@@ -134,7 +134,7 @@
 
 ## 8. Cross-References & Implementation Notes
 
-- **Protocol & Build Coupling:** Background task dispatch, `WaitForIdleAsync`, and SIMD `AudioDsp.ConvertFloatToPcm16` / `ApplyDeClickingInPlace` live in [`MoonTTS.Engine.Protocol`](../engine-protocol.md) (see also [`IPC-engine-model.md`](../../IPC-engine-model.md)). Native `libespeak-ng` and `espeak-ng-data` build assets are shared with [`Engines/Mbrola`](mbrola.md) (see [Building Guide](../../guides/Building.md)).
+- **Protocol & Build Coupling:** Background task dispatch, `WaitForIdleAsync`, and SIMD `AudioDsp.ConvertFloatToPcm16` / `ApplyDeClickingInPlace` live in [`MoonTTS.Engine.Protocol`](../engine-protocol.md) (see also [`IPC-engine-model.md`](../../IPC-engine-model.md)). Native `libespeak-ng` and `espeak-ng-data` build assets are shared with [`Engines/Sano`](sano.md) (see [Building Guide](../../guides/Building.md)).
 - **Host Integration:** [`EngineCatalog` & `ExternalTtsEngine`](../infrastructure/engine-host.md) pass the prefixed `downloadFiles` (`pico_`, `nano_`, `mini_`) in `LoadModel`, consume single-chunk non-streaming `AudioChunk` output (`SupportsStreaming = false`), and surface worker error codes as `EngineWorkerException`.
 - **Implementation Notes:**
   - `NpzVoiceLoader` enforces `EmbeddingDim = 256` and accepts any row count `N`, clamping token index to `(matrix.Length / 256) - 1`.

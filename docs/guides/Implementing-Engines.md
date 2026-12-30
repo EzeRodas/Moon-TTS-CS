@@ -206,7 +206,7 @@ Codes are free-form strings; the message is shown in the app.
 
 ### 6.1 In C#
 
-Reference the shared contract project ([`MoonTTS.Engine.Protocol`](../modules/engine-protocol.md)) to inherit from `EngineWorkerBase` and launch via `EngineWorkerRunner.RunAsync` (which owns binary framing, serialized stdout writes, `Console.SetOut(Console.Error)`, background synthesis scheduling, and cancellation). See [`Engines/Kokoro/`](../modules/engines/kokoro.md), [`Engines/Kitten/`](../modules/engines/kitten.md), and [`Engines/Mbrola/`](../modules/engines/mbrola.md) for complete reference implementations; for low-level manual framing without `EngineWorkerBase`, a minimal synchronous loop looks like this:
+Reference the shared contract project ([`MoonTTS.Engine.Protocol`](../modules/engine-protocol.md)) to inherit from `EngineWorkerBase` and launch via `EngineWorkerRunner.RunAsync` (which owns binary framing, serialized stdout writes, `Console.SetOut(Console.Error)`, background synthesis scheduling, and cancellation). See [`Engines/Kokoro/`](../modules/engines/kokoro.md), [`Engines/Kitten/`](../modules/engines/kitten.md), and [`Engines/Sano/`](../modules/engines/sano.md) for complete reference implementations; for low-level manual framing without `EngineWorkerBase`, a minimal synchronous loop looks like this:
 
 ```csharp
 using System.Text.Json;

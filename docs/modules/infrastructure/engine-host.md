@@ -17,7 +17,7 @@
 - **Resumable model downloader (`HttpModelDownloader`)**: Implements `IModelDownloader` with `HEAD`/`GET` size probing, existing-file skip + optional SHA-256 verification, HTTP `Range` resumption (`206 Partial Content`), `416` reset, transient retry/backoff, truncation detection, path-traversal validation, atomic `.part` → `File.Move` promotion, and 50 ms throttled progress reporting.
 
 ### Does NOT Own
-- **Engine worker internals & inference runtimes**: Owned by each standalone worker executable ([Kitten](../engines/kitten.md), [Kokoro](../engines/kokoro.md), [MBROLA](../engines/mbrola.md)) and the shared wire/worker contract in [Engine Protocol](../engine-protocol.md).
+- **Engine worker internals & inference runtimes**: Owned by each standalone worker executable ([Kitten](../engines/kitten.md), [Kokoro](../engines/kokoro.md), [Sano](../engines/sano.md)) and the shared wire/worker contract in [Engine Protocol](../engine-protocol.md).
 - **Active engine switching, model lifecycle orchestration, or sentence splitting**: Owned by `TtsEngineProvider` and `SpeechPipeline` in [Core — Speech & Engine](../core/speech-and-engine.md).
 - **Model installation state, deletion safety (shared-file checks), or settings persistence**: Owned by `DownloadManager` and `SettingsManager` in [Core — Managers & Utilities](../core/managers-and-utilities.md) and repositories in [Infrastructure — Persistence](persistence.md).
 - **Audio playback or device routing**: Owned by `IAudioPlayer` implementations in `MoonTTS.Infrastructure/Audio/`.

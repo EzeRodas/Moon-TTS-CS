@@ -7,7 +7,7 @@
 
 ## 1. Native AOT Compliance Invariants
 
-All production executables (`MoonTTS.Avalonia`, `MoonTTS.CLI`, and `Engines/{Kokoro,Kitten,Mbrola}`) publish with `<PublishAot>true</PublishAot>` on `.NET 10.0`, and library projects declare `<IsAotCompatible>true</IsAotCompatible>`. Zero runtime reflection or JIT code generation is permitted:
+All production executables (`MoonTTS.Avalonia`, `MoonTTS.CLI`, and `Engines/{Kokoro,Kitten,Sano}`) publish with `<PublishAot>true</PublishAot>` on `.NET 10.0`, and library projects declare `<IsAotCompatible>true</IsAotCompatible>`. Zero runtime reflection or JIT code generation is permitted:
 
 | Concern | AOT-Safe Mechanism Used |
 | :--- | :--- |

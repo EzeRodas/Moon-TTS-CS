@@ -47,4 +47,35 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MoonTTS.Tests" />
   </ItemGroup>
+
+  <!-- Dynamically publish all out-of-process engine workers into $(PublishDir)engines/<EngineName>/
+       after Avalonia publishes, without linking any engine dependencies into the host binary.
+       Pass -p:BundleEngineWorkers=false (e.g. in release-windows.yml) to publish engines separately. -->
+  <Target Name="PublishEngineWorkers"
+          AfterTargets="Publish"
+          Condition="'$(BundleEngineWorkers)' != 'false'">
+    <PropertyGroup>
+      <_EnginePublishConfiguration Condition="'$(Configuration)' == 'Debug'">Debug</_EnginePublishConfiguration>
+      <_EnginePublishConfiguration Condition="'$(Configuration)' != 'Debug'">Release</_EnginePublishConfiguration>
+      <_EngineRidArg Condition="'$(RuntimeIdentifier)' != ''">-r "$(RuntimeIdentifier)"</_EngineRidArg>
+      <_EnginesOutputRoot>$([System.IO.Path]::Combine('$([System.IO.Path]::GetFullPath('$(PublishDir)'))', 'engines'))</_EnginesOutputRoot>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_RawEngineProjects Include="..\Engines\*\MoonTTS.Engine.*.csproj" />
+      <_EngineProjects Include="@(_RawEngineProjects)">
+        <EngineName>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))</EngineName>
+      </_EngineProjects>
+    </ItemGroup>
+
+    <RemoveDir Directories="$(_EnginesOutputRoot)" Condition="Exists('$(_EnginesOutputRoot)')" />
+    <MakeDir Directories="$(_EnginesOutputRoot)" />
+
+    <Message Importance="High"
+             Text="Publishing engine worker '%(_EngineProjects.EngineName)' into '$(_EnginesOutputRoot)$([System.IO.Path]::DirectorySeparatorChar)%(_EngineProjects.EngineName)'..."
+             Condition="'@(_EngineProjects)' != ''" />
+
+    <Exec Command="dotnet publish &quot;%(_EngineProjects.FullPath)&quot; -c $(_EnginePublishConfiguration) $(_EngineRidArg) -o &quot;$(_EnginesOutputRoot)$([System.IO.Path]::DirectorySeparatorChar)%(_EngineProjects.EngineName)&quot; --nologo"
+          Condition="'@(_EngineProjects)' != ''" />
+  </Target>
 </Project>

@@ -1,9 +1,9 @@
-# Builds the self-contained Windows x64 libespeak-ng.dll with numediart/MBROLA LibOneChannel
-# linked in-memory (and dynamic MSVC CRT /MD) and stages espeak-ng-data into Engines/Native/espeak-ng/.
+# Builds the self-contained Windows x64 libespeak-ng.dll (dynamic MSVC CRT /MD)
+# and stages pruned espeak-ng-data into Engines/Native/espeak-ng/ for Kitten and Sano workers.
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moontts-mbrola-build-" + [System.Guid]::NewGuid().ToString("N"))
+$WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ("moontts-espeak-build-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
 try {
@@ -39,165 +39,36 @@ try {
 
     $EspeakVersion = "1.52.0"
     $EspeakSha256 = "bb4338102ff3b49a81423da8a1a158b420124b055b60fa76cfb4b18677130a23"
-    $MbrolaCommit = "274dead162f2826dc38c208fba92efeddb724c33"
-    $MbrolaSha256 = "eb8b9da0fe3dfd3780e5a1b391189a334f96f2a5741771ed5bed819d4451c792"
     $EspeakUrl = "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/$EspeakVersion.tar.gz"
-    $MbrolaUrl = "https://github.com/numediart/MBROLA/archive/$MbrolaCommit.tar.gz"
 
-    Write-Host "[1/5] Downloading eSpeak NG $EspeakVersion and MBROLA sources..."
+    Write-Host "[1/4] Downloading eSpeak NG $EspeakVersion source..."
     & curl.exe -fsSL $EspeakUrl -o "$WorkDir\espeak-ng.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw "Failed to download espeak-ng.tar.gz" }
-    & curl.exe -fsSL $MbrolaUrl -o "$WorkDir\mbrola.tar.gz"
-    if ($LASTEXITCODE -ne 0) { throw "Failed to download mbrola.tar.gz" }
 
     $ActualEspeakSha = (Get-FileHash -Path "$WorkDir\espeak-ng.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ActualEspeakSha -ne $EspeakSha256) { throw "SHA-256 mismatch for espeak-ng.tar.gz (expected $EspeakSha256, got $ActualEspeakSha)" }
-    $ActualMbrolaSha = (Get-FileHash -Path "$WorkDir\mbrola.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($ActualMbrolaSha -ne $MbrolaSha256) { throw "SHA-256 mismatch for mbrola.tar.gz (expected $MbrolaSha256, got $ActualMbrolaSha)" }
 
-    # Extract tarballs (exclude Unix symlink src/include/espeak/speak_lib.h and copy header explicitly)
+    # Extract tarball (exclude Unix symlink src/include/espeak/speak_lib.h and copy header explicitly)
     & tar.exe --exclude="*/src/include/espeak/speak_lib.h" -xzf "$WorkDir\espeak-ng.tar.gz" -C $WorkDir
     if ($LASTEXITCODE -ne 0) { throw "Failed to extract espeak-ng.tar.gz" }
-    & tar.exe -xzf "$WorkDir\mbrola.tar.gz" -C $WorkDir
-    if ($LASTEXITCODE -ne 0) { throw "Failed to extract mbrola.tar.gz" }
 
     $EspeakSrc = Join-Path $WorkDir "espeak-ng-$EspeakVersion"
-    $MbrolaSrc = Join-Path $WorkDir "MBROLA-$MbrolaCommit"
 
     New-Item -ItemType Directory -Force -Path "$EspeakSrc\src\include\espeak" | Out-Null
     Copy-Item "$EspeakSrc\src\include\espeak-ng\speak_lib.h" "$EspeakSrc\src\include\espeak\speak_lib.h" -Force
 
-    Write-Host "[2/5] Patching and compiling MBROLA LibOneChannel in-memory engine..."
-    $FifoPath = "$MbrolaSrc\Parser\input_fifo.c"
-    $FifoContent = [System.IO.File]::ReadAllText($FifoPath)
-    $FifoContent = $FifoContent.Replace("static int readline_InputFifo", "static long readline_InputFifo")
-    [System.IO.File]::WriteAllText($FifoPath, $FifoContent)
-
-    $OneChannelPath = "$MbrolaSrc\LibOneChannel\onechannel.c"
-    $OneContent = [System.IO.File]::ReadAllText($OneChannelPath)
-    $OneContent = $OneContent.Replace("#ifdef _MSC_VER", "#if 0")
-    $OldClose = @"
-void DLL_EXPORT close_MBR(void)
-/*	Free all the allocated memory */
-{
-	close_Mbrola(my_brole);
-	my_parse->close_Parser(my_parse);   /* ... the parser   */
-	close_InputFifo(my_input);
-	close_Fifo(my_fifo);
-	my_dba->close_Database(my_dba); /* ... the database */
-}
-"@
-    $NewClose = @"
-void DLL_EXPORT close_MBR(void)
-/*	Free all the allocated memory */
-{
-	if (!my_brole) return;
-	close_Mbrola(my_brole);
-	if (my_parse) my_parse->close_Parser(my_parse);
-	if (my_input) close_InputFifo(my_input);
-	if (my_fifo) close_Fifo(my_fifo);
-	if (my_dba) my_dba->close_Database(my_dba);
-	my_brole = NULL;
-	my_parse = NULL;
-	my_input = NULL;
-	my_fifo = NULL;
-	my_dba = NULL;
-}
-"@
-    $OneContent = $OneContent.Replace($OldClose.Replace("`r`n", "`n"), $NewClose.Replace("`r`n", "`n")).Replace($OldClose, $NewClose)
-    [System.IO.File]::WriteAllText($OneChannelPath, $OneContent)
-
-    $Lib1Obj = "$WorkDir\lib1.obj"
-    $ClMbrola = "`"$VcVars`" >nul && cl /nologo /O2 /MD /c /DTARGET_OS_DOS /DLITTLE_ENDIAN /D_CRT_SECURE_NO_WARNINGS /I`"$MbrolaSrc`" /I`"$MbrolaSrc\Misc`" /I`"$MbrolaSrc\Parser`" /I`"$MbrolaSrc\Engine`" /I`"$MbrolaSrc\Database`" /I`"$MbrolaSrc\LibOneChannel`" `"$MbrolaSrc\LibOneChannel\lib1.c`" /Fo`"$Lib1Obj`""
-    cmd /c $ClMbrola
-    if ($LASTEXITCODE -ne 0) { throw "Failed to compile MBROLA lib1.c" }
-
-    Write-Host "[3/5] Patching and compiling libespeak-ng.dll with direct LibOneChannel linkage..."
+    Write-Host "[2/4] Compiling libespeak-ng.dll..."
     $ConfigH = @"
 #define HAVE_MKSTEMP 0
 #define USE_ASYNC 0
 #define USE_KLATT 0
 #define USE_LIBPCAUDIO 0
 #define USE_LIBSONIC 0
-#define USE_MBROLA 1
+#define USE_MBROLA 0
 #define USE_SPEECHPLAYER 0
 #define PACKAGE_VERSION "$EspeakVersion"
 "@
     [System.IO.File]::WriteAllText("$EspeakSrc\src\libespeak-ng\config.h", $ConfigH)
-
-    $CompPath = "$EspeakSrc\src\libespeak-ng\compilembrola.c"
-    $CompContent = [System.IO.File]::ReadAllText($CompPath)
-    $CompContent = $CompContent.Replace("basename(", "mbr_basename(")
-    [System.IO.File]::WriteAllText($CompPath, $CompContent)
-
-    $SynthPath = "$EspeakSrc\src\libespeak-ng\synth_mbrola.c"
-    $SynthContent = [System.IO.File]::ReadAllText($SynthPath)
-    $SynthContent = $SynthContent.Replace("char path[sizeof(path_home)+15];", "char path[4096];")
-    $SetterDecl = @"
-#include "mbrowrap.h"
-static char s_moon_mbrola_dir[4096] = {0};
-#ifdef _WIN32
-__declspec(dllexport)
-#else
-__attribute__((visibility("default")))
-#endif
-void moon_set_mbrola_dir(const char *dir) {
-	if (!dir) { s_moon_mbrola_dir[0] = '\0'; return; }
-	snprintf(s_moon_mbrola_dir, sizeof(s_moon_mbrola_dir), "%s", dir);
-}
-"@.Replace("`r`n", "`n")
-    $SynthContent = $SynthContent.Replace("#include `"mbrowrap.h`"", $SetterDecl)
-    $SynthTarget = "`tsprintf(path, `"%s/mbrola/%s`", path_home, mbrola_voice);"
-    $SynthReplacement = @"
-	snprintf(path, sizeof(path), "%s/mbrola/%s", path_home, mbrola_voice);
-	const char *moon_mbr = s_moon_mbrola_dir[0] ? s_moon_mbrola_dir : getenv("MOON_MBROLA_DIR");
-	if (GetFileLength(path) <= 0 && moon_mbr && moon_mbr[0]) {
-		snprintf(path, sizeof(path), "%s/%s", moon_mbr, mbrola_voice);
-	}
-	close_MBR();
-"@.Replace("`r`n", "`n")
-    $SynthContent = $SynthContent.Replace($SynthTarget, $SynthReplacement)
-    [System.IO.File]::WriteAllText($SynthPath, $SynthContent)
-
-    $MbrowrapH = @"
-#ifndef MBROWRAP_H
-#define MBROWRAP_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int init_MBR(char *voice_path);
-void close_MBR(void);
-void reset_MBR(void);
-int read_MBR(short *buffer, int nb_samples);
-int write_MBR(char *data);
-int flush_MBR(void);
-int getFreq_MBR(void);
-void setVolumeRatio_MBR(float value);
-char *lastErrorStr_MBR(char *buffer, int bufsize);
-void setNoError_MBR(int no_error);
-
-int load_MBR(void);
-void unload_MBR(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
-"@
-    [System.IO.File]::WriteAllText("$EspeakSrc\src\libespeak-ng\mbrowrap.h", $MbrowrapH)
-
-    $MbrowrapC = @"
-#include "config.h"
-#include <stdbool.h>
-#include "mbrowrap.h"
-
-int load_MBR(void) { return 1; }
-void unload_MBR(void) {}
-"@
-    [System.IO.File]::WriteAllText("$EspeakSrc\src\libespeak-ng\mbrowrap.c", $MbrowrapC)
 
     $UcdSources = @(
         "$EspeakSrc\src\ucd-tools\src\case.c",
@@ -234,10 +105,7 @@ void unload_MBR(void) {}
         "$EspeakSrc\src\libespeak-ng\voices.c",
         "$EspeakSrc\src\libespeak-ng\wavegen.c",
         "$EspeakSrc\src\libespeak-ng\speech.c",
-        "$EspeakSrc\src\libespeak-ng\espeak_api.c",
-        "$EspeakSrc\src\libespeak-ng\mbrowrap.c",
-        "$EspeakSrc\src\libespeak-ng\compilembrola.c",
-        "$EspeakSrc\src\libespeak-ng\synth_mbrola.c"
+        "$EspeakSrc\src\libespeak-ng\espeak_api.c"
     )
 
     New-Item -ItemType Directory -Force -Path "$WorkDir\objs" | Out-Null
@@ -246,26 +114,18 @@ void unload_MBR(void) {}
     $LibOut = "$WorkDir\libespeak-ng.lib"
     $ExeOut = "$WorkDir\espeak-ng.exe"
 
-    $ClEspeak = "`"$VcVars`" >nul && cl /nologo /O2 /MD /MP /DLIBESPEAK_NG_EXPORT=1 /D_CRT_SECURE_NO_WARNINGS /DPATH_ESPEAK_DATA=\`"/usr/share/espeak-ng-data\`" /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\ucd-tools\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" $AllSrcQuoted `"$Lib1Obj`" /Fo`"$WorkDir\objs\\`" /LD /Fe`"$DllOut`" /link /IMPLIB:`"$LibOut`" /EXPORT:getFreq_MBR /EXPORT:moon_set_mbrola_dir advapi32.lib && cl /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" `"$EspeakSrc\src\espeak-ng.c`" `"$EspeakSrc\src\compat\getopt.c`" `"$LibOut`" /Fo`"$WorkDir\objs\\`" /Fe`"$ExeOut`""
+    $ClEspeak = "`"$VcVars`" >nul && cl /nologo /O2 /MD /MP /DLIBESPEAK_NG_EXPORT=1 /D_CRT_SECURE_NO_WARNINGS /DPATH_ESPEAK_DATA=\`"/usr/share/espeak-ng-data\`" /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\ucd-tools\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" $AllSrcQuoted /Fo`"$WorkDir\objs\\`" /LD /Fe`"$DllOut`" /link /IMPLIB:`"$LibOut`" advapi32.lib && cl /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I`"$EspeakSrc\src\include\compat`" /I`"$EspeakSrc\src\include`" /I`"$EspeakSrc\src\libespeak-ng`" `"$EspeakSrc\src\espeak-ng.c`" `"$EspeakSrc\src\compat\getopt.c`" `"$LibOut`" /Fo`"$WorkDir\objs\\`" /Fe`"$ExeOut`""
     cmd /c $ClEspeak
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile libespeak-ng.dll and espeak-ng.exe" }
 
-    Write-Host "[4/5] Compiling phoneme tables, mbrola_ph, and language dictionaries..."
+    Write-Host "[3/4] Compiling phoneme tables and language dictionaries..."
     $env:ESPEAK_DATA_PATH = $EspeakSrc
-    New-Item -ItemType Directory -Force -Path "$EspeakSrc\espeak-ng-data\mbrola_ph" | Out-Null
 
     Push-Location "$EspeakSrc\phsource"
     & $ExeOut --compile-intonations
     if ($LASTEXITCODE -ne 0) { throw "compile-intonations failed" }
     & $ExeOut --compile-phonemes
     if ($LASTEXITCODE -ne 0) { throw "compile-phonemes failed" }
-    Pop-Location
-
-    Push-Location $EspeakSrc
-    Get-ChildItem "$EspeakSrc\phsource\mbrola\*" | ForEach-Object {
-        & $ExeOut "--compile-mbrola=phsource/mbrola/$($_.Name)"
-        if ($LASTEXITCODE -ne 0) { throw "compile-mbrola $($_.Name) failed" }
-    }
     Pop-Location
 
     $Langs = @("af","ar","pt","fr","zh","hr","cs","da","de","et","en","es","el","fi","he","hu","is","id","hi","fa","it","ja","ko","la","lt","ms","nl","mi","pl","ro","ru","sv","sw","te","tr")
@@ -276,7 +136,7 @@ void unload_MBR(void) {}
     }
     Pop-Location
 
-    Write-Host "[5/5] Staging native library and pruned espeak-ng-data into $ScriptDir..."
+    Write-Host "[4/4] Staging native library and pruned espeak-ng-data into $ScriptDir..."
     $NativeOut = Join-Path $ScriptDir "runtimes\win-x64\native"
     New-Item -ItemType Directory -Force -Path $NativeOut | Out-Null
     Copy-Item $DllOut (Join-Path $NativeOut "libespeak-ng.dll") -Force
@@ -285,9 +145,7 @@ void unload_MBR(void) {}
     if (Test-Path $DataOut) {
         Remove-Item -Recurse -Force $DataOut
     }
-    New-Item -ItemType Directory -Force -Path "$DataOut\voices\mb" | Out-Null
-    New-Item -ItemType Directory -Force -Path "$DataOut\mbrola_ph" | Out-Null
-    New-Item -ItemType Directory -Force -Path "$DataOut\mbrola" | Out-Null
+    New-Item -ItemType Directory -Force -Path $DataOut | Out-Null
 
     foreach ($coreFile in @("phontab", "phonindex", "phondata", "phondata-manifest", "intonations")) {
         Copy-Item "$EspeakSrc\espeak-ng-data\$coreFile" "$DataOut\$coreFile" -Force
@@ -297,10 +155,7 @@ void unload_MBR(void) {}
     if (Test-Path "$EspeakSrc\espeak-ng-data\voices\!v") {
         Copy-Item "$EspeakSrc\espeak-ng-data\voices\!v" "$DataOut\voices\!v" -Recurse -Force
     }
-    Copy-Item "$EspeakSrc\espeak-ng-data\voices\mb\*" "$DataOut\voices\mb\" -Force
-    Copy-Item "$EspeakSrc\espeak-ng-data\mbrola_ph\*" "$DataOut\mbrola_ph\" -Force
-    Copy-Item "$EspeakSrc\COPYING" "$DataOut\COPYING.espeak-ng" -Force
-    Copy-Item "$MbrolaSrc\LICENSE" "$DataOut\LICENSE.MBROLA" -Force
+    Copy-Item "$EspeakSrc\COPYING" "$DataOut\LICENSE-espeak-ng.txt" -Force
 
     Write-Host "Done! Native library: $NativeOut\libespeak-ng.dll"
     Write-Host "Data directory: $DataOut"

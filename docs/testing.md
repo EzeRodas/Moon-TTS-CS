@@ -36,7 +36,7 @@
 | `Infrastructure/` | 9 | [modules/infrastructure/audio.md](modules/infrastructure/audio.md), [modules/infrastructure/engine-host.md](modules/infrastructure/engine-host.md), [modules/infrastructure/daemon.md](modules/infrastructure/daemon.md), [modules/infrastructure/persistence.md](modules/infrastructure/persistence.md), [modules/infrastructure/os-integration.md](modules/infrastructure/os-integration.md) — IPC, catalog, voice store, downloader, JSON repo, Linux audio, SIMD, and cross-platform OS-adapter pure logic |
 | `CLI/` | 2 | [modules/cli.md](modules/cli.md) — CLI commands and `DeviceFinder` |
 | `Avalonia/` | 6 | [modules/avalonia/viewmodels.md](modules/avalonia/viewmodels.md) — ViewModels, `LocalizationService`, `SettingsChildViewModelsTests`, and `Wave5AvaloniaTests` (`TransientStatusBanner`, `SettingsTheme`, `SettingsViewModel` clone/save & async device loading) |
-| `Engines/` | 6 | [modules/engines/kitten.md](modules/engines/kitten.md), [modules/engines/kokoro.md](modules/engines/kokoro.md), [modules/engines/mbrola.md](modules/engines/mbrola.md), [modules/engines/sano.md](modules/engines/sano.md) — compile-linked pure C# helpers including `KokoroDirectOnnxTests` and `SanoEngineTests` |
+| `Engines/` | 6 | [modules/engines/kitten.md](modules/engines/kitten.md), [modules/engines/kokoro.md](modules/engines/kokoro.md), [modules/engines/sano.md](modules/engines/sano.md) — compile-linked pure C# helpers including `KokoroDirectOnnxTests`, `KokoroVoicesTests`, and `SanoEngineTests` |
 | `Platforms/{Linux,Windows,MacOS}/` | 3 | Host-OS suites for OS-native factories, `LinuxProcessRunner`, WASAPI/Win32 hook/`.exe` lookup, and macOS CoreAudio/Carbon TIS |
 
 ### Hand-Written Fakes (`MoonTTS.Tests/Fakes/`)
@@ -58,10 +58,9 @@
 ## 3. Testing Conventions & Commands
 
 - **Zero Reflection Mocking:** All doubles are hand-written in `Fakes/` to stay aligned with the solution's AOT-friendly design and avoid mocking-framework dependencies.
-- **Compile-Linked Engine Sources:** [`MoonTTS.Tests.csproj`](../MoonTTS.Tests/MoonTTS.Tests.csproj) links 16 pure C# files directly under `EngineSources\` (without referencing native ONNX/`libespeak-ng` projects):
+- **Compile-Linked Engine Sources:** [`MoonTTS.Tests.csproj`](../MoonTTS.Tests/MoonTTS.Tests.csproj) links 13 pure C# files directly under `EngineSources\` (without referencing native ONNX/`libespeak-ng` projects):
   - Kitten: `NpzVoiceLoader.cs`, `KittenModelConfig.cs`, `KittenVoices.cs`, `EspeakPhonemizer.cs`
   - Kokoro: `KokoroVoices.cs`, `KokoroTokenizer.cs`, `KokoroVoiceLoader.cs`
-  - Mbrola: `MbrolaVoices.cs`, `EspeakMbrolaNative.cs`, `MbrolaWorker.cs`
   - Sano: `SanoModelConfig.cs`, `SanoVoices.cs`, `SanoPhonemizer.cs`, `SanoNanoFront.cs`, `SanoNanoDsp.cs`, `SanoWorker.cs`
 - **Unsafe Code:** `AllowUnsafeBlocks` is enabled in `MoonTTS.Tests.csproj` to support linked native interop/buffer helpers.
 - **`InternalsVisibleTo`:** Production assemblies (`Core`, `Infrastructure`, `Avalonia`, `CLI`) expose internal helpers to `MoonTTS.Tests` where direct unit testing is required without widening public APIs.
@@ -144,4 +143,4 @@ dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj --no-build
 
 - **Documentation Index:** See [`docs/README.md`](README.md) and [`MoonTTS.md`](../MoonTTS.md) for the full architecture and module map.
 - **Suite Inventory:** 57 files total (`MoonTTS.Tests.csproj`, 2 OS-attribute infrastructure files in `Attributes/`, 9 AOT-safe fakes in `MoonTTS.Tests/Fakes/`, and 45 test files spanning `Domain`, `EngineProtocol`, `Core`, `Infrastructure`, `CLI`, `Avalonia`, `Engines`, and `Platforms/{Linux,Windows,MacOS}`).
-- **Compile-Linked Engine Coverage:** Pure C# logic from [`Engines/Kitten`](modules/engines/kitten.md), [`Engines/Kokoro`](modules/engines/kokoro.md), and [`Engines/Mbrola`](modules/engines/mbrola.md) is compile-linked directly into `MoonTTS.Tests` so unit and mutation tests run without requiring native `libespeak-ng` or ONNX Runtime binaries.
+- **Compile-Linked Engine Coverage:** Pure C# logic from [`Engines/Kitten`](modules/engines/kitten.md), [`Engines/Kokoro`](modules/engines/kokoro.md), and [`Engines/Sano`](modules/engines/sano.md) is compile-linked directly into `MoonTTS.Tests` so unit and mutation tests run without requiring native `libespeak-ng` or ONNX Runtime binaries.

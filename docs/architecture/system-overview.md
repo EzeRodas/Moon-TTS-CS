@@ -38,7 +38,7 @@ flowchart TD
     subgraph Workers["Out-of-Process Engine Workers (Not in MoonTTS.slnx)"]
         Kokoro["Engines/Kokoro (kokoro-worker)"]
         Kitten["Engines/Kitten (kitten-worker)"]
-        Mbrola["Engines/Mbrola (mbrola-worker)"]
+        Sano["Engines/Sano (sano-worker)"]
     end
 
     Avalonia --> Core
@@ -55,11 +55,11 @@ flowchart TD
 
     EngineHost -. "Binary Stdio IPC" .-> Kokoro
     EngineHost -. "Binary Stdio IPC" .-> Kitten
-    EngineHost -. "Binary Stdio IPC" .-> Mbrola
+    EngineHost -. "Binary Stdio IPC" .-> Sano
 
     Kokoro --> Proto
     Kitten --> Proto
-    Mbrola --> Proto
+    Sano --> Proto
 ```
 
 ### Solution & Project Ownership
@@ -75,7 +75,7 @@ flowchart TD
 | [`MoonTTS.Tests`](../../MoonTTS.Tests/MoonTTS.Tests.csproj) | Yes | 5-tier xUnit test suite with hand-written AOT-safe fakes and compile-linked engine logic ([testing.md](../testing.md)). |
 | [`Engines/Kokoro`](../../Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj) | No | Out-of-process Kokoro ONNX worker ([kokoro.md](../modules/engines/kokoro.md)). |
 | [`Engines/Kitten`](../../Engines/Kitten/MoonTTS.Engine.Kitten.csproj) | No | Out-of-process KittenTTS 2.0 multilingual ONNX worker ([kitten.md](../modules/engines/kitten.md)). |
-| [`Engines/Mbrola`](../../Engines/Mbrola/MoonTTS.Engine.Mbrola.csproj) | No | Out-of-process eSpeak NG + MBROLA diphone worker ([mbrola.md](../modules/engines/mbrola.md)). |
+| [`Engines/Sano`](../../Engines/Sano/MoonTTS.Engine.Sano.csproj) | No | Out-of-process sanoTTS Nano streaming harmonic-plus-noise worker ([sano.md](../modules/engines/sano.md)). |
 
 ---
 
@@ -97,10 +97,10 @@ Root build and release configuration spans four files:
 | File | Responsibility |
 | :--- | :--- |
 | [`Directory.Packages.props`](../../Directory.Packages.props) | Central Package Management (`ManagePackageVersionsCentrally=true`) pinning every NuGet dependency across the solution and engine workers (including `Microsoft.Extensions.DependencyInjection` `10.0.11` and `MisakiSharp` `2.1.1`). |
-| [`MoonTTS.slnx`](../../MoonTTS.slnx) | XML solution linking the 6 host/library projects and `MoonTTS.Tests`. Engine workers are intentionally excluded so host binaries never link ONNX Runtime or pronunciation dictionaries. |
-| [`installer.iss`](../../installer.iss) | Windows `win-x64` per-user (`PrivilegesRequired=lowest`) Inno Setup 6 script packaging `dist\app\*` (`MoonTTS.Avalonia.exe`, `mtts.exe`) into `{app}` and `dist\engines\{Kokoro,Kitten,Mbrola}\*` into `{userappdata}\Moon-TTS\engines\*` (excluding `*.pdb,*.dbg,*.xml`), closing running binaries (`CloseApplications=yes`), calling `mtts.exe daemon kill` in `PrepareToInstall`, clearing cached `voices.json` on update, adding `{app}` to per-user `PATH`, offering an Update/Uninstall maintenance page, and optionally removing `%APPDATA%\Moon-TTS` on interactive uninstall. |
-| [`.github/workflows/release-windows.yml`](../../.github/workflows/release-windows.yml) | GitHub Actions workflow (`windows-latest`, manual `workflow_dispatch` or version tag push `v*` / `[0-9]*`): sets up MSYS2 UCRT64, compiles `libespeak-ng.dll` + `espeak-ng-data/` via `Engines/Native/espeak-ng/build-native.sh` (commit-pinned with SHA-256 verification), publishes Native AOT `win-x64` binaries for Avalonia, CLI, Kokoro, Mbrola, and Kitten, compiles `installer.iss` (passing `github.ref_type`, `github.ref_name`, and `VERSION` via `env:`), uploads `MoonTTS-Windows-Installer`, and attaches the `.exe` to GitHub Releases on tag push. |
+| [`MoonTTS.slnx`](../../MoonTTS.slnx) | XML solution linking the 6 host/library projects and `MoonTTS.Tests`. Engine workers are intentionally excluded so host binaries never link ONNX Runtime or pronunciation dictionaries; publishing [`MoonTTS.Avalonia`](../../MoonTTS.Avalonia/MoonTTS.Avalonia.csproj) runs an out-of-process `PublishEngineWorkers` MSBuild target that dynamically publishes all `Engines/*/MoonTTS.Engine.*.csproj` workers into `$(PublishDir)engines/<EngineName>/` (opt out with `-p:BundleEngineWorkers=false`). |
+| [`installer.iss`](../../installer.iss) | Windows `win-x64` per-user (`PrivilegesRequired=lowest`) Inno Setup 6 script packaging `dist\app\*` (`MoonTTS.Avalonia.exe`, `mtts.exe`) into `{app}` and `dist\engines\{Kokoro,Kitten,Sano}\*` into `{userappdata}\Moon-TTS\engines\*` (excluding `*.pdb,*.dbg,*.xml`), closing running binaries (`CloseApplications=yes`), calling `mtts.exe daemon kill` in `PrepareToInstall`, clearing cached `voices.json` on update, prompting to download/run Microsoft's official `vc_redist.x64.exe` when Kokoro or Kitten is selected on machines lacking the VC++ 2015–2022 Redistributable, adding `{app}` to per-user `PATH`, offering an Update/Uninstall maintenance page, and optionally removing `%APPDATA%\Moon-TTS` on interactive uninstall. |
+| [`.github/workflows/release-windows.yml`](../../.github/workflows/release-windows.yml) | GitHub Actions workflow (`windows-latest`, manual `workflow_dispatch` or version tag push `v*` / `[0-9]*`): sets up MSYS2 UCRT64, compiles `libespeak-ng.dll` + `espeak-ng-data/` via `Engines/Native/espeak-ng/build-native.sh` (version-pinned with SHA-256 verification), publishes Native AOT `win-x64` binaries for Avalonia, CLI, Kokoro, Kitten, and Sano, compiles `installer.iss` (passing `github.ref_type`, `github.ref_name`, and `VERSION` via `env:`), uploads `MoonTTS-Windows-Installer`, and attaches the `.exe` to GitHub Releases on tag push. |
 | [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml) | Cross-platform GitHub Actions CI matrix (`ubuntu-latest`, `windows-latest`, `macos-latest`) triggered on every `push`, `pull_request`, and `workflow_dispatch`: builds `MoonTTS.slnx`, builds `MoonTTS.Tests` with `-warnaserror`, and runs `dotnet test` (automatically executing cross-platform + host-OS tests with `0 Skipped`). |
 
 ### Shared Native Asset Location (`Engines/Native/espeak-ng/`)
-Both `Engines/Mbrola` and `Engines/Kitten` depend on the custom-compiled `libespeak-ng` library (statically linking `numediart/MBROLA` `LibOneChannel`) and `espeak-ng-data/`. Both `.csproj` files import [`Engines/Native/espeak-ng/EspeakNativeAssets.targets`](../../Engines/Native/espeak-ng/EspeakNativeAssets.targets), which copies the shared assets and invokes `build-native.{sh,ps1}` (pinned commit SHAs + SHA-256 tarball verification) on demand. Kokoro uses `MisakiSharp` instead and requires zero native `libespeak-ng` assets. See [Building Guide](../guides/Building.md) for OS-specific build steps.
+Both `Engines/Kitten` and `Engines/Sano` depend on the self-contained `libespeak-ng` library and pruned `espeak-ng-data/`. Both `.csproj` files import [`Engines/Native/espeak-ng/EspeakNativeAssets.targets`](../../Engines/Native/espeak-ng/EspeakNativeAssets.targets), which copies the shared assets and invokes `build-native.{sh,ps1}` (version-pinned with SHA-256 tarball verification) on demand. Kokoro uses `MisakiSharp` instead and requires zero native `libespeak-ng` assets. See [Building Guide](../guides/Building.md) for OS-specific build steps.
