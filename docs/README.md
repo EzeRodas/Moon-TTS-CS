@@ -55,9 +55,10 @@ Deep-dive contracts, invariants, concurrency rules, and failure modes for every 
 - **Kitten:** [KittenTTS 2.0 ONNX Worker](modules/engines/kitten.md) — Multilingual ONNX worker, `NpzVoiceLoader`, `EspeakPhonemizer`, commit-pinned SHA-256 manifest, and shared `Engines/Native/espeak-ng/EspeakNativeAssets.targets`.
 - **Kokoro:** [Kokoro Direct ONNX Worker](modules/engines/kokoro.md) — Direct `Microsoft.ML.OnnxRuntime` + `MisakiSharp` worker (`KokoroTokenizer`, `KokoroVoiceLoader`, `KokoroPhonemizer`), `RunOptions.Terminate` cancellation, and SHA-256 verified voice archives.
 - **MBROLA:** [eSpeak NG + MBROLA Diphone Worker](modules/engines/mbrola.md) — Native `libespeak-ng` + MBROLA `[LibraryImport]` worker, 8-tap Lanczos-4 windowed-sinc resampling, commit-pinned SHA-256 manifest, and shared native build scripts in `Engines/Native/espeak-ng/`.
+- **Sano:** [sanoTTS Nano Streaming Worker](modules/engines/sano.md) — Pure-C# Native AOT 24 kHz harmonic-plus-noise streaming worker (`SanoNanoFront`, `SanoNanoDsp`, `SanoPhonemizer`), Heart Nano + 20-language Clean Studio Nano pack, commit-pinned SHA-256 manifest, and shared `Engines/Native/espeak-ng/EspeakNativeAssets.targets`.
 
 ---
 
 ## 4. Testing & Verification
 
-- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture with OS-aware automatic filtering (`1,313` passing tests on Linux with `0 Skipped`, plus Windows and macOS host suites), hand-written AOT-safe fakes, compile-linked pure C# engine tests, manifest SHA-256 verification, multi-OS CI matrix, and Stryker.NET 5.2.0 mutation-testing workflow.
+- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture with OS-aware automatic filtering (`1,336` passing tests on Linux with `0 Skipped`, plus Windows and macOS host suites), hand-written AOT-safe fakes, compile-linked pure C# engine tests, manifest SHA-256 verification, multi-OS CI matrix, and Stryker.NET 5.2.0 mutation-testing workflow.

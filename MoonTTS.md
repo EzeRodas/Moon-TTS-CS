@@ -3,7 +3,7 @@
 > **Repository:** **Moon-TTS-CS**  
 > **Target Framework:** .NET 10.0 (100% Native AOT Compiled)  
 > **UI Framework:** Avalonia UI 12.1 (Fluent · Cross-Platform Desktop · X11 Software Rendering · Single-Instance)  
-> **Speech Engines:** Out-of-process workers over binary stdio IPC (any language; Kokoro ONNX, KittenTTS 2.0 ONNX, and eSpeak NG + MBROLA diphone workers ship in `Engines/`)  
+> **Speech Engines:** Out-of-process workers over binary stdio IPC (any language; Kokoro ONNX, KittenTTS 2.0 ONNX, sanoTTS Nano streaming neural, and eSpeak NG + MBROLA diphone workers ship in `Engines/`)  
 > **Audio Architecture:** Dynamic PCM Streaming (`ReadOnlyMemory<byte>`), Dual-Sink Output, `paplay`/`pw-play` · WASAPI · CoreAudio, Linux Virtual Microphone, In-Place SIMD DSP  
 > **Full Documentation:** Browse the complete module and architecture docs in **[`docs/README.md`](docs/README.md)**
 
@@ -41,7 +41,7 @@ flowchart TD
     Infra --> Domain["MoonTTS.Domain (Contracts & Models)"]
     Infra --> Proto["MoonTTS.Engine.Protocol (Binary Framing & DSP)"]
     Core --> Domain
-    Infra -. "Binary Stdio IPC" .-> Workers["Engines/{Kokoro, Kitten, Mbrola}"]
+    Infra -. "Binary Stdio IPC" .-> Workers["Engines/{Kokoro, Kitten, Mbrola, Sano}"]
     Workers --> Proto
 ```
 
@@ -75,8 +75,8 @@ flowchart TD
 | **CLI (`mtts`)** | `MoonTTS.CLI/` | [cli.md](docs/modules/cli.md) — `System.CommandLine` tree (`play` with `stdin`/`-` & `-o` export, `pause`, `stop`, `model`, JSON-backed `voice`, `output` via `OutputChannelCommandBuilder`, `mic`, `daemon` with exit code `1` when stopped), `DeviceFinder`, `PlaybackControlPipeName`, and accessible `Terminal` UI (`NO_COLOR`, `stderr`). |
 | **Avalonia — Shell & Services** | `MoonTTS.Avalonia/` | [shell-and-services.md](docs/modules/avalonia/shell-and-services.md) — `Program` (software rendering), `App` (`AddMoonTtsCoreServices` + tray + global shortcuts), `MainWindow` (`780 × 60`), decomposed `SettingsWindow` (`ModelSelectorControl`, `AudioChannelCard`, 7 `Views/Tabs/*` views, `Styles/SettingsTheme.axaml` WCAG AA tokens), `WindowService`, `IOsShellService`/`OsShellService`, `TransientStatusBanner`, `LocalizationService` (`en`/`es` + custom locales), and `SingleInstanceService`. |
 | **Avalonia — ViewModels** | `MoonTTS.Avalonia/ViewModels/` | [viewmodels.md](docs/modules/avalonia/viewmodels.md) — `ViewModelBase`, `MainViewModel`, slim `SettingsViewModel` coordinator, and 7 per-tab child ViewModels (`General`, `Audio`, `Engine`, `Dictionary`, `History`, `Hotkeys`, `EngineManagement`). |
-| **Engine Workers** | `Engines/{Kitten,Kokoro,Mbrola}/` | [kitten.md](docs/modules/engines/kitten.md) (KittenTTS 2.0 ONNX + 3-slot LRU session cache + `NpzVoiceLoader` + `EspeakPhonemizer` FormC + pinned SHA-256 manifest) · [kokoro.md](docs/modules/engines/kokoro.md) (Direct `Microsoft.ML.OnnxRuntime` + `MisakiSharp` G2P + `KokoroTokenizer` + `KokoroVoiceLoader` + `RunOptions.Terminate` cancellation + SHA-256 verified voice packs) · [mbrola.md](docs/modules/engines/mbrola.md) (eSpeak NG + MBROLA diphone + 8-tap Lanczos-4 windowed-sinc resampling, shared `Engines/Native/espeak-ng/EspeakNativeAssets.targets`, pinned SHA-256 manifests and build scripts). |
-| **Testing** | `MoonTTS.Tests/` | [testing.md](docs/testing.md) — 5-tier xUnit suite with OS-aware `[OsFact]`/`[OsTheory]` filtering (**1,313 passing tests on Linux, 0 Skipped**, plus compiled Windows & macOS suites verified by `.github/workflows/tests.yml`), hand-written AOT-safe fakes, compile-linked engine tests, manifest SHA-256 integrity checks, and Stryker.NET 5.2.0 mutation testing. |
+| **Engine Workers** | `Engines/{Kitten,Kokoro,Mbrola,Sano}/` | [kitten.md](docs/modules/engines/kitten.md) (KittenTTS 2.0 ONNX + 3-slot LRU session cache + `NpzVoiceLoader` + `EspeakPhonemizer` FormC + pinned SHA-256 manifest) · [kokoro.md](docs/modules/engines/kokoro.md) (Direct `Microsoft.ML.OnnxRuntime` + `MisakiSharp` G2P + `KokoroTokenizer` + `KokoroVoiceLoader` + `RunOptions.Terminate` cancellation + SHA-256 verified voice packs) · [mbrola.md](docs/modules/engines/mbrola.md) (eSpeak NG + MBROLA diphone + 8-tap Lanczos-4 windowed-sinc resampling, shared `Engines/Native/espeak-ng/EspeakNativeAssets.targets`, pinned SHA-256 manifests and build scripts) · [sano.md](docs/modules/engines/sano.md) (sanoTTS Nano 24 kHz streaming harmonic-plus-noise pure-C# Native AOT worker + `EspeakNativeAssets.targets`, Heart Nano + 20-language Clean Studio Nano pack, commit-pinned SHA-256 manifest). |
+| **Testing** | `MoonTTS.Tests/` | [testing.md](docs/testing.md) — 5-tier xUnit suite with OS-aware `[OsFact]`/`[OsTheory]` filtering (**1,336 passing tests on Linux, 0 Skipped**, plus compiled Windows & macOS suites verified by `.github/workflows/tests.yml`), hand-written AOT-safe fakes, compile-linked engine tests, manifest SHA-256 integrity checks, and Stryker.NET 5.2.0 mutation testing. |
 
 ---
 

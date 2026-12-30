@@ -69,6 +69,9 @@ jobs:
       - name: Publish Kitten Engine Worker (Native AOT)
         run: dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r win-x64 -o dist/engines/Kitten
 
+      - name: Publish Sano Engine Worker (Native AOT)
+        run: dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r win-x64 -o dist/engines/Sano
+
       - name: Compile Inno Setup Installer
         shell: pwsh
         env:

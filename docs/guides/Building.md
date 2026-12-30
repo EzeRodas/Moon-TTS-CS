@@ -1,6 +1,6 @@
 # Building Moon-TTS from a Clean Git Pull
 
-This guide walks through building Moon-TTS (Desktop GUI, CLI/Daemon, and the **Kokoro**, **Kitten**, and **Mbrola** out-of-process TTS engine workers) from a fresh `git clone` or `git pull` on **Linux**, **Windows**, and **macOS**.
+This guide walks through building Moon-TTS (Desktop GUI, CLI/Daemon, and the **Kokoro**, **Kitten**, **Mbrola**, and **Sano** out-of-process TTS engine workers) from a fresh `git clone` or `git pull` on **Linux**, **Windows**, and **macOS**.
 
 ---
 
@@ -15,10 +15,11 @@ Moon-TTS consists of two parts that are compiled separately:
    - `Engines/Kokoro`: Kokoro ONNX neural synthesizer (`kokoro-worker`).
    - `Engines/Mbrola`: MBROLA + eSpeak NG G2P diphone synthesizer (`mbrola-worker`).
    - `Engines/Kitten`: KittenTTS lightweight ONNX synthesizer (`kitten-worker`).
+   - `Engines/Sano`: sanoTTS Nano streaming harmonic-plus-noise synthesizer (`sano-worker`).
 
 > [!IMPORTANT]
-> **`Mbrola` and `Kitten` require a one-time native build step (`Engines/Native/espeak-ng/build-native.sh`) after a clean clone.**
-> Both engines share the custom-compiled `libespeak-ng` library (which links `numediart/MBROLA` `LibOneChannel` in-memory) and the pruned `espeak-ng-data/` directory via [`Engines/Native/espeak-ng/EspeakNativeAssets.targets`](../../Engines/Native/espeak-ng/EspeakNativeAssets.targets). Because `Engines/Native/espeak-ng/runtimes/` and `Engines/Native/espeak-ng/espeak-ng-data/` are git-ignored, you must run `Engines/Native/espeak-ng/build-native.sh` once (which verifies SHA-256 checksums of the pinned `espeak-ng` and `MBROLA` source tarballs) before publishing `Mbrola` or `Kitten`. Package versions across the solution and engine workers are centrally managed in [`Directory.Packages.props`](../../Directory.Packages.props) (including `Microsoft.Extensions.DependencyInjection` `10.0.11`).
+> **`Mbrola`, `Kitten`, and `Sano` require a one-time native build step (`Engines/Native/espeak-ng/build-native.sh`) after a clean clone.**
+> All three engines share the custom-compiled `libespeak-ng` library (which links `numediart/MBROLA` `LibOneChannel` in-memory) and the pruned `espeak-ng-data/` directory via [`Engines/Native/espeak-ng/EspeakNativeAssets.targets`](../../Engines/Native/espeak-ng/EspeakNativeAssets.targets). Because `Engines/Native/espeak-ng/runtimes/` and `Engines/Native/espeak-ng/espeak-ng-data/` are git-ignored, you must run `Engines/Native/espeak-ng/build-native.sh` once (which verifies SHA-256 checksums of the pinned `espeak-ng` and `MBROLA` source tarballs) before publishing `Mbrola`, `Kitten`, or `Sano`. Package versions across the solution and engine workers are centrally managed in [`Directory.Packages.props`](../../Directory.Packages.props) (including `Microsoft.Extensions.DependencyInjection` `10.0.11`).
 
 ---
 
@@ -57,6 +58,7 @@ ENGINES_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Moon-TTS/engines"
 dotnet publish Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj -c Release -r linux-x64 -o "$ENGINES_DIR/Kokoro"
 dotnet publish Engines/Mbrola/MoonTTS.Engine.Mbrola.csproj -c Release -r linux-x64 -o "$ENGINES_DIR/Mbrola"
 dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r linux-x64 -o "$ENGINES_DIR/Kitten"
+dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r linux-x64 -o "$ENGINES_DIR/Sano"
 
 # 4. Publish the Desktop GUI and CLI (Native AOT)
 dotnet publish MoonTTS.Avalonia/MoonTTS.Avalonia.csproj -c Release -r linux-x64 -o dist/app
@@ -123,10 +125,11 @@ dotnet publish MoonTTS.Avalonia/MoonTTS.Avalonia.csproj -c Release -r win-x64 -o
 # 2. Publish the CLI & Daemon (mtts.exe)
 dotnet publish MoonTTS.CLI/MoonTTS.CLI.csproj -c Release -r win-x64 -o dist/app
 
-# 3. Publish all three Engine Workers
+# 3. Publish all four Engine Workers
 dotnet publish Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj -c Release -r win-x64 -o dist/engines/Kokoro
 dotnet publish Engines/Mbrola/MoonTTS.Engine.Mbrola.csproj -c Release -r win-x64 -o dist/engines/Mbrola
 dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r win-x64 -o dist/engines/Kitten
+dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r win-x64 -o dist/engines/Sano
 ```
 
 #### 2.4 Step 3 — Either Build the Installer or Copy Engines for Local Testing
@@ -181,6 +184,7 @@ ENGINES_DIR="$HOME/Library/Application Support/Moon-TTS/engines"
 dotnet publish Engines/Kokoro/MoonTTS.Engine.Kokoro.csproj -c Release -r "$RID" -o "$ENGINES_DIR/Kokoro"
 dotnet publish Engines/Mbrola/MoonTTS.Engine.Mbrola.csproj -c Release -r "$RID" -o "$ENGINES_DIR/Mbrola"
 dotnet publish Engines/Kitten/MoonTTS.Engine.Kitten.csproj -c Release -r "$RID" -o "$ENGINES_DIR/Kitten"
+dotnet publish Engines/Sano/MoonTTS.Engine.Sano.csproj -c Release -r "$RID" -o "$ENGINES_DIR/Sano"
 
 # 5. Publish the Desktop GUI and CLI (Native AOT)
 dotnet publish MoonTTS.Avalonia/MoonTTS.Avalonia.csproj -c Release -r "$RID" -o dist/app

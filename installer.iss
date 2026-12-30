@@ -39,6 +39,7 @@ Name: "core"; Description: "Moon-TTS Application & CLI"; Types: full compact cus
 Name: "engines\kokoro"; Description: "Kokoro ONNX Neural Engine"; Types: full compact
 Name: "engines\kitten"; Description: "Kitten TTS Lightweight ONNX Engine"; Types: full
 Name: "engines\mbrola"; Description: "MBROLA Multilingual Diphone Engine"; Types: full
+Name: "engines\sano"; Description: "sanoTTS Ultra-Lightweight Streaming Engine"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -49,6 +50,7 @@ Name: "startupicon"; Description: "Start {#MyAppName} automatically when Windows
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Kokoro\voices.json"; Components: engines\kokoro
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Kitten\voices.json"; Components: engines\kitten
 Type: files; Name: "{userappdata}\Moon-TTS\engines\Mbrola\voices.json"; Components: engines\mbrola
+Type: files; Name: "{userappdata}\Moon-TTS\engines\Sano\voices.json"; Components: engines\sano
 
 [Files]
 ; Main GUI (MoonTTS.Avalonia.exe), CLI (mtts.exe), and runtime DLLs
@@ -58,6 +60,7 @@ Source: "dist\app\*"; DestDir: "{app}"; Components: core; Excludes: "*.pdb,*.dbg
 Source: "dist\engines\Kokoro\*"; DestDir: "{userappdata}\Moon-TTS\engines\Kokoro"; Components: engines\kokoro; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\engines\Kitten\*"; DestDir: "{userappdata}\Moon-TTS\engines\Kitten"; Components: engines\kitten; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\engines\Mbrola\*"; DestDir: "{userappdata}\Moon-TTS\engines\Mbrola"; Components: engines\mbrola; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\engines\Sano\*"; DestDir: "{userappdata}\Moon-TTS\engines\Sano"; Components: engines\sano; Excludes: "*.pdb,*.dbg,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
