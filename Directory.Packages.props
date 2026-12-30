@@ -20,7 +20,7 @@
 
     <!-- Engine Workers -->
     <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
-    <PackageVersion Include="KokoroSharp" Version="0.8.4" />
+    <PackageVersion Include="MisakiSharp" Version="2.1.1" />
 
     <!-- Testing -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />

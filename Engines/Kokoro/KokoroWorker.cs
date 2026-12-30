@@ -1,7 +1,7 @@
-using KokoroSharp;
-using KokoroSharp.Core;
-using KokoroSharp.Processing;
+using System.Buffers;
+using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using MoonTTS.Engine.Protocol;
 
 namespace MoonTTS.Engine.Kokoro;
@@ -11,23 +11,25 @@ namespace MoonTTS.Engine.Kokoro;
         - GetMetadata() : EngineMetadataMessage
         - ListVoices() : List<VoiceEntry>
         - LoadModelAsync(LoadModelRequest request) : Task
-        - WarmUpSynthesizerAsync(KokoroWavSynthesizer synthesizer, string? modelId) : Task
+        - CreateSessionOptions() : SessionOptions
+        - WarmUpSession(InferenceSession session, string tokenInputName, IReadOnlyDictionary<string, float[]> voices, string modelId) : void
         - SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken) : Task
+        - RunChunkToPooledPcm(long[] framedTokens, string voiceId, float speed, CancellationToken cancellationToken) : (byte[]? Buffer, int Length)
         - DisposeResources() : void
 */
 
-/* Answers the Moon-TTS engine protocol with the Kokoro ONNX synthesizer */
+/* Answers the Moon-TTS engine protocol directly via Microsoft.ML.OnnxRuntime and MisakiSharp G2P */
 public sealed class KokoroWorker : EngineWorkerBase
 {
     private const string EngineId = "kokoro";
     private const int SampleRate = 24000;
 
-    /* Serializes underlying KokoroSharp inference so an abandoned WaitAsync never overlaps the next synthesis */
-    private readonly SemaphoreSlim _inferenceGate = new(1, 1);
-    private KokoroWavSynthesizer? _synthesizer;
-    private Task? _activeSynthTask;
+    private readonly object _sessionLock = new();
+    private InferenceSession? _session;
+    private Dictionary<string, float[]> _voices = new(StringComparer.OrdinalIgnoreCase);
+    private string _tokenInputName = "tokens";
     private string? _loadedModelId;
-    private volatile bool _disposed;
+    private bool _isZhV11;
 
     /* Binds the worker to the protocol output stream */
     public KokoroWorker(Stream output) : base(output)
@@ -39,7 +41,7 @@ public sealed class KokoroWorker : EngineWorkerBase
     {
         EngineId = EngineId,
         EngineName = "Kokoro ONNX Neural Synthesizer",
-        Version = "1.0.0",
+        Version = "2.0.0",
         Author = "Moon-TTS",
         AudioFormat = new EngineAudioFormat { SampleRate = SampleRate, Channels = 1, BitDepth = 16 },
         SupportsStreaming = false,
@@ -47,11 +49,21 @@ public sealed class KokoroWorker : EngineWorkerBase
         SupportsPitchAdjustment = false
     };
 
-    /* Returns all supported Kokoro voice presets for the currently loaded model */
-    protected override List<VoiceEntry> ListVoices() => KokoroVoices.Describe(_loadedModelId);
+    /* Returns supported Kokoro voice presets available in the loaded voice embeddings */
+    protected override List<VoiceEntry> ListVoices()
+    {
+        lock (_sessionLock)
+        {
+            List<VoiceEntry> catalog = KokoroVoices.Describe(_loadedModelId);
+            if (_voices.Count == 0)
+                return catalog;
 
-    /* Loads the ONNX model listed in the request and warms up its CPU memory arena */
-    protected override async Task LoadModelAsync(LoadModelRequest request)
+            return catalog.Where(v => _voices.ContainsKey(v.Id)).ToList();
+        }
+    }
+
+    /* Loads the ONNX graph and speaker style embeddings, then warms up the CPU memory arena */
+    protected override Task LoadModelAsync(LoadModelRequest request)
     {
         string? modelFile = request.Files
             .Where(f => f.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase))
@@ -65,9 +77,39 @@ public sealed class KokoroWorker : EngineWorkerBase
                 $"No .onnx file of model '{request.ModelId}' was found in '{request.ModelDirectory}'.");
         }
 
-        /* Suppress constant-folding warnings and configure optimal single-utterance CPU execution */
+        Dictionary<string, float[]> voices = KokoroVoiceLoader.LoadFromDirectoryAndManifest(
+            request.ModelDirectory,
+            request.Files);
+        if (voices.Count == 0)
+        {
+            throw new WorkerErrorException(
+                "voices_not_found",
+                $"No Kokoro voice embeddings (.bin/.npz/.npy) were found for model '{request.ModelId}' in '{request.ModelDirectory}'.");
+        }
+
+        using SessionOptions options = CreateSessionOptions();
+        var session = new InferenceSession(modelFile, options);
+        string tokenInputName = session.InputMetadata.ContainsKey("input_ids") ? "input_ids" : "tokens";
+        WarmUpSession(session, tokenInputName, voices, request.ModelId);
+
+        lock (_sessionLock)
+        {
+            _session?.Dispose();
+            _session = session;
+            _voices = voices;
+            _tokenInputName = tokenInputName;
+            _loadedModelId = request.ModelId;
+            _isZhV11 = KokoroVoices.IsZhV11Model(request.ModelId);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /* Creates tuned CPU ONNX Runtime session options for low-latency synthesis */
+    private static SessionOptions CreateSessionOptions()
+    {
         int intraThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
-        using var options = new SessionOptions
+        return new SessionOptions
         {
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -77,135 +119,180 @@ public sealed class KokoroWorker : EngineWorkerBase
             InterOpNumThreads = 1,
             IntraOpNumThreads = intraThreads
         };
-
-        string modelId = request.ModelId;
-        var synthesizer = KokoroWavSynthesizer.LoadModel(modelFile, options);
-        await WarmUpSynthesizerAsync(synthesizer, modelId).ConfigureAwait(false);
-
-        await _inferenceGate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            (_synthesizer as IDisposable)?.Dispose();
-            _synthesizer = synthesizer;
-            _loadedModelId = modelId;
-        }
-        finally
-        {
-            _inferenceGate.Release();
-        }
     }
 
-    /* Runs a tiny warm-up synthesis pass so ONNX Runtime pre-allocates its memory arena at load time */
-    private static async Task WarmUpSynthesizerAsync(KokoroWavSynthesizer synthesizer, string? modelId)
+    /* Runs a tiny 3-token warm-up pass so ONNX Runtime pre-allocates its CPU memory arena at load time */
+    private static void WarmUpSession(
+        InferenceSession session,
+        string tokenInputName,
+        IReadOnlyDictionary<string, float[]> voices,
+        string modelId)
     {
         try
         {
-            string? firstVoiceId = KokoroVoices.GetIds(modelId).FirstOrDefault();
-            if (string.IsNullOrEmpty(firstVoiceId))
+            string? firstVoice = KokoroVoices.GetIds(modelId).FirstOrDefault(voices.ContainsKey)
+                ?? voices.Keys.FirstOrDefault();
+            if (string.IsNullOrEmpty(firstVoice))
                 return;
 
-            var voice = KokoroVoiceManager.GetVoice(firstVoiceId);
-            var cfg = new KokoroTTSPipelineConfig { Speed = 1.0f };
-            _ = await synthesizer.SynthesizeAsync("Hi.", voice, cfg).ConfigureAwait(false);
+            ReadOnlyMemory<float> styleMem = KokoroVoiceLoader.GetStyleVectorMemory(voices, firstVoice, 1);
+            var tokensTensor = new DenseTensor<long>(new long[] { 0, 16, 0 }, new[] { 1, 3 });
+            var styleTensor = new DenseTensor<float>(MemoryMarshal.AsMemory(styleMem), new[] { 1, KokoroVoiceLoader.EmbeddingDim });
+            var speedTensor = new DenseTensor<float>(new[] { 1.0f }, new[] { 1 });
+
+            var inputs = new NamedOnnxValue[]
+            {
+                NamedOnnxValue.CreateFromTensor(tokenInputName, tokensTensor),
+                NamedOnnxValue.CreateFromTensor("style", styleTensor),
+                NamedOnnxValue.CreateFromTensor("speed", speedTensor)
+            };
+
+            using var _ = session.Run(inputs);
         }
         catch
         {
-            /* Warm-up failure is non-fatal */
+            /* Warm-up failure is non-fatal; real synthesis reports concrete session errors */
         }
     }
 
-    /* Renders the text with the requested voice and streams it back as de-clicked PCM chunks */
+    /* Phonemizes text, chunks tokens <= 510, runs cancellable ONNX inference, and streams de-clicked PCM */
     protected override async Task SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken)
     {
-        if (_synthesizer == null)
-            throw new WorkerErrorException("model_not_loaded", "No model is loaded.");
-
-        if (!KokoroVoices.GetIds(_loadedModelId).Contains(request.VoiceId, StringComparer.Ordinal))
-            throw new WorkerErrorException("unknown_voice", $"Voice '{request.VoiceId}' does not exist.");
-
         if (string.IsNullOrWhiteSpace(request.Text))
             return;
 
-        await _inferenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        bool gateTransferred = false;
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+
+        bool isZhV11;
+        string? loadedModelId;
+        lock (_sessionLock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_synthesizer == null)
+            if (_session == null)
                 throw new WorkerErrorException("model_not_loaded", "No model is loaded.");
 
-            cancellationToken.ThrowIfCancellationRequested();
-            var voice = KokoroVoiceManager.GetVoice(request.VoiceId);
-            var pipelineConfig = new KokoroTTSPipelineConfig { Speed = request.Speed > 0 ? request.Speed : 1.0f };
+            if (!KokoroVoices.GetIds(_loadedModelId).Contains(request.VoiceId, StringComparer.Ordinal)
+                || !_voices.ContainsKey(request.VoiceId))
+            {
+                throw new WorkerErrorException("unknown_voice", $"Voice '{request.VoiceId}' does not exist.");
+            }
 
-            Task<byte[]> synthTask = _synthesizer.SynthesizeAsync(request.Text, voice, pipelineConfig);
-            _activeSynthTask = synthTask;
-            byte[] rawPcmBytes;
+            isZhV11 = _isZhV11;
+            loadedModelId = _loadedModelId;
+        }
+
+        string phonemes = KokoroPhonemizer.Phonemize(request.Text, request.VoiceId, isZhV11);
+        long[] innerTokens = KokoroTokenizer.Tokenize(phonemes, isZhV11);
+        List<long[]> chunks = KokoroTokenizer.ChunkTokens(innerTokens);
+        if (chunks.Count == 0)
+            return;
+
+        float effectiveSpeed = request.Speed > 0 ? request.Speed : 1.0f;
+
+        foreach (long[] framedTokens in chunks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (byte[]? pooledBuffer, int byteLength) = RunChunkToPooledPcm(
+                framedTokens,
+                request.VoiceId,
+                effectiveSpeed,
+                cancellationToken);
+
+            if (pooledBuffer == null || byteLength <= 0)
+                continue;
+
             try
             {
-                rawPcmBytes = await synthTask.WaitAsync(cancellationToken).ConfigureAwait(false);
-                _activeSynthTask = null;
+                cancellationToken.ThrowIfCancellationRequested();
+                await SendAudioChunkAsync(pooledBuffer.AsMemory(0, byteLength)).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            finally
             {
-                /* Keep _inferenceGate held until the underlying ONNX call finishes on a background continuation */
-                gateTransferred = true;
-                _ = synthTask.ContinueWith(_ =>
-                {
-                    _activeSynthTask = null;
-                    try { _inferenceGate.Release(); } catch (ObjectDisposedException) { }
-                }, TaskScheduler.Default);
-                throw;
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            AudioDsp.ApplyDeClickingInPlace(rawPcmBytes, SampleRate);
-            await SendAudioChunkAsync(rawPcmBytes).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!gateTransferred)
-            {
-                _activeSynthTask = null;
-                try { _inferenceGate.Release(); } catch (ObjectDisposedException) { }
+                ArrayPool<byte>.Shared.Return(pooledBuffer);
             }
         }
     }
 
-    /* Releases the ONNX session after waiting for any in-flight inference to complete */
-    protected override void DisposeResources()
+    /* Executes a single framed chunk under _sessionLock with RunOptions.Terminate cancellation into a pooled PCM buffer */
+    private (byte[]? Buffer, int Length) RunChunkToPooledPcm(
+        long[] framedTokens,
+        string voiceId,
+        float speed,
+        CancellationToken cancellationToken)
     {
-        _disposed = true;
-        Task? inFlight = _activeSynthTask;
-        if (inFlight != null && !inFlight.IsCompleted)
+        lock (_sessionLock)
         {
-            try { inFlight.Wait(TimeSpan.FromSeconds(5)); } catch { /* Best-effort wait before disposing native session */ }
-        }
+            if (_session == null)
+                throw new WorkerErrorException("model_not_loaded", "No model is loaded.");
 
-        bool gateAcquired = false;
-        try
-        {
-            gateAcquired = _inferenceGate.Wait(TimeSpan.FromSeconds(5));
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
 
-        if (gateAcquired)
-        {
+            int phonemeCount = Math.Max(1, framedTokens.Length - 2);
+            ReadOnlyMemory<float> styleMem = KokoroVoiceLoader.GetStyleVectorMemory(_voices, voiceId, phonemeCount);
+            var tokensTensor = new DenseTensor<long>(framedTokens, new[] { 1, framedTokens.Length });
+            var styleTensor = new DenseTensor<float>(MemoryMarshal.AsMemory(styleMem), new[] { 1, KokoroVoiceLoader.EmbeddingDim });
+            var speedTensor = new DenseTensor<float>(new[] { speed }, new[] { 1 });
+
+            var inputs = new NamedOnnxValue[]
+            {
+                NamedOnnxValue.CreateFromTensor(_tokenInputName, tokensTensor),
+                NamedOnnxValue.CreateFromTensor("style", styleTensor),
+                NamedOnnxValue.CreateFromTensor("speed", speedTensor)
+            };
+
+            using var runOptions = new RunOptions();
+            using CancellationTokenRegistration cancelReg = cancellationToken.Register(static state =>
+            {
+                try { ((RunOptions)state!).Terminate = true; } catch (ObjectDisposedException) { }
+            }, runOptions);
+
+            IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results;
             try
             {
-                (_synthesizer as IDisposable)?.Dispose();
-                _synthesizer = null;
+                results = _session.Run(inputs, _session.OutputNames, runOptions);
             }
-            finally
+            catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
             {
-                _inferenceGate.Release();
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            using (results)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                Tensor<float> outputTensor = results[0].AsTensor<float>();
+                ReadOnlySpan<float> samples = outputTensor is DenseTensor<float> denseWav
+                    ? denseWav.Buffer.Span
+                    : outputTensor.ToArray();
+
+                if (samples.IsEmpty)
+                    return (null, 0);
+
+                int byteLength = samples.Length * sizeof(short);
+                byte[] pcmBuffer = ArrayPool<byte>.Shared.Rent(byteLength);
+                try
+                {
+                    Span<byte> pcmSpan = pcmBuffer.AsSpan(0, byteLength);
+                    AudioDsp.ConvertFloatToPcm16(samples, pcmSpan);
+                    AudioDsp.ApplyDeClickingInPlace(pcmSpan, SampleRate);
+                    return (pcmBuffer, byteLength);
+                }
+                catch
+                {
+                    ArrayPool<byte>.Shared.Return(pcmBuffer);
+                    throw;
+                }
             }
         }
+    }
 
-        if (inFlight == null || inFlight.IsCompleted)
-            _inferenceGate.Dispose();
+    /* Releases the ONNX session cleanly after acquiring _sessionLock */
+    protected override void DisposeResources()
+    {
+        lock (_sessionLock)
+        {
+            _session?.Dispose();
+            _session = null;
+            _voices.Clear();
+        }
     }
 }
