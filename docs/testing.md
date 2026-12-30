@@ -23,7 +23,7 @@
 
 ## 2. Suite Structure & Key Artifacts
 
-`MoonTTS.Tests/` contains **55 files**: `MoonTTS.Tests.csproj`, **2 OS-attribute infrastructure files** in `Attributes/`, **43 test files** across 8 directories (including `Platforms/{Linux,Windows,MacOS}/` and `Avalonia/Wave5AvaloniaTests.cs`), and **9 hand-written fakes** in `Fakes/`.
+`MoonTTS.Tests/` contains **57 files**: `MoonTTS.Tests.csproj`, **2 OS-attribute infrastructure files** in `Attributes/`, **45 test files** across 8 directories (including `Platforms/{Linux,Windows,MacOS}/`, `Avalonia/Wave5AvaloniaTests.cs`, `Avalonia/SettingsChildViewModelsTests.cs`, and `Engines/KokoroDirectOnnxTests.cs`), and **9 hand-written fakes** in `Fakes/`.
 
 ### Test Directories
 
@@ -35,8 +35,8 @@
 | `Core/` | 12 | [modules/core/speech-and-engine.md](modules/core/speech-and-engine.md), [modules/core/managers-and-utilities.md](modules/core/managers-and-utilities.md) — pipeline, provider, managers, `TextSplitter`, `PathSanitizer`, `PlatformPathProvider`, `WavWriter`/`FormatReader` |
 | `Infrastructure/` | 9 | [modules/infrastructure/audio.md](modules/infrastructure/audio.md), [modules/infrastructure/engine-host.md](modules/infrastructure/engine-host.md), [modules/infrastructure/daemon.md](modules/infrastructure/daemon.md), [modules/infrastructure/persistence.md](modules/infrastructure/persistence.md), [modules/infrastructure/os-integration.md](modules/infrastructure/os-integration.md) — IPC, catalog, voice store, downloader, JSON repo, Linux audio, SIMD, and cross-platform OS-adapter pure logic |
 | `CLI/` | 2 | [modules/cli.md](modules/cli.md) — CLI commands and `DeviceFinder` |
-| `Avalonia/` | 5 | [modules/avalonia/viewmodels.md](modules/avalonia/viewmodels.md) — ViewModels, `LocalizationService`, and `Wave5AvaloniaTests` (`TransientStatusBanner`, `SettingsTheme`, `SettingsViewModel` clone/save & async device loading) |
-| `Engines/` | 4 | [modules/engines/kitten.md](modules/engines/kitten.md), [modules/engines/kokoro.md](modules/engines/kokoro.md), [modules/engines/mbrola.md](modules/engines/mbrola.md) — compile-linked pure C# helpers |
+| `Avalonia/` | 6 | [modules/avalonia/viewmodels.md](modules/avalonia/viewmodels.md) — ViewModels, `LocalizationService`, `SettingsChildViewModelsTests`, and `Wave5AvaloniaTests` (`TransientStatusBanner`, `SettingsTheme`, `SettingsViewModel` clone/save & async device loading) |
+| `Engines/` | 5 | [modules/engines/kitten.md](modules/engines/kitten.md), [modules/engines/kokoro.md](modules/engines/kokoro.md), [modules/engines/mbrola.md](modules/engines/mbrola.md) — compile-linked pure C# helpers including `KokoroDirectOnnxTests` |
 | `Platforms/{Linux,Windows,MacOS}/` | 3 | Host-OS suites for OS-native factories, `LinuxProcessRunner`, WASAPI/Win32 hook/`.exe` lookup, and macOS CoreAudio/Carbon TIS |
 
 ### Hand-Written Fakes (`MoonTTS.Tests/Fakes/`)
@@ -58,9 +58,9 @@
 ## 3. Testing Conventions & Commands
 
 - **Zero Reflection Mocking:** All doubles are hand-written in `Fakes/` to stay aligned with the solution's AOT-friendly design and avoid mocking-framework dependencies.
-- **Compile-Linked Engine Sources:** [`MoonTTS.Tests.csproj`](../MoonTTS.Tests/MoonTTS.Tests.csproj) links 8 pure C# files directly under `EngineSources\` (without referencing native ONNX/`libespeak-ng` projects):
+- **Compile-Linked Engine Sources:** [`MoonTTS.Tests.csproj`](../MoonTTS.Tests/MoonTTS.Tests.csproj) links 10 pure C# files directly under `EngineSources\` (without referencing native ONNX/`libespeak-ng` projects):
   - Kitten: `NpzVoiceLoader.cs`, `KittenModelConfig.cs`, `KittenVoices.cs`, `EspeakPhonemizer.cs`
-  - Kokoro: `KokoroVoices.cs`
+  - Kokoro: `KokoroVoices.cs`, `KokoroTokenizer.cs`, `KokoroVoiceLoader.cs`
   - Mbrola: `MbrolaVoices.cs`, `EspeakMbrolaNative.cs`, `MbrolaWorker.cs`
 - **Unsafe Code:** `AllowUnsafeBlocks` is enabled in `MoonTTS.Tests.csproj` to support linked native interop/buffer helpers.
 - **`InternalsVisibleTo`:** Production assemblies (`Core`, `Infrastructure`, `Avalonia`, `CLI`) expose internal helpers to `MoonTTS.Tests` where direct unit testing is required without widening public APIs.
@@ -106,7 +106,7 @@ dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj --no-build
 - **Dynamic Paths (`IPathProvider`):** Path resolution and sanitization independent of hardcoded user directories.
 - **Dynamic Audio Formats:** `AudioFormat` and `FormatReader` header inspection rather than hardcoded sample rates.
 - **Binary IPC Framing:** `DaemonIpcProtocol` and `EngineIpcProtocol` raw PCM framing without Base64 JSON embedding.
-- **Resolved Defect History:** **1,297** tests pass on Linux with **0 Skipped**, 0 warnings, and 0 errors (plus compiled Windows and macOS host suites verified via `.github/workflows/tests.yml`), covering the 63 previously tracked `KnownBug` defects (71 failing cases), 6 mutation-hardening fixes, and Wave 1–5 blueprint hardening across `EngineIpcProtocol`, `EngineWorkerBase`, `Kokoro`/`Kitten`/`Mbrola` workers, `DualSinkAudioPlayer` & platform audio backends, `AtomicFileWriter` & `JsonConfigurationRepository`, `SpeechPipeline`, `FormatReader`, OS shortcut/overlay adapters, `DaemonServer`/`DaemonClient`, CLI commands (`OutputChannelCommandBuilder`, `stdin`/`-o`/`NO_COLOR`), and Avalonia ViewModels/themes/banners.
+- **Resolved Defect History:** **1,312** tests pass on Linux with **0 Skipped**, 0 warnings, and 0 errors (plus compiled Windows and macOS host suites verified via `.github/workflows/tests.yml`), covering the 63 previously tracked `KnownBug` defects (71 failing cases), 6 mutation-hardening fixes, all 41/41 audit findings across Waves A–E, `ARCH-02`, `ARCH-03`, `SEC-01` (manifest SHA-256 integrity), and `SEC-04` (direct ONNX Kokoro worker).
 
 ---
 
@@ -142,5 +142,5 @@ dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj --no-build
 ## 8. Cross-References & Notes
 
 - **Documentation Index:** See [`docs/README.md`](README.md) and [`MoonTTS.md`](../MoonTTS.md) for the full architecture and module map.
-- **Suite Inventory:** 55 files total (`MoonTTS.Tests.csproj`, 2 OS-attribute infrastructure files in `Attributes/`, 9 AOT-safe fakes in `MoonTTS.Tests/Fakes/`, and 43 test files spanning `Domain`, `EngineProtocol`, `Core`, `Infrastructure`, `CLI`, `Avalonia`, `Engines`, and `Platforms/{Linux,Windows,MacOS}`).
+- **Suite Inventory:** 57 files total (`MoonTTS.Tests.csproj`, 2 OS-attribute infrastructure files in `Attributes/`, 9 AOT-safe fakes in `MoonTTS.Tests/Fakes/`, and 45 test files spanning `Domain`, `EngineProtocol`, `Core`, `Infrastructure`, `CLI`, `Avalonia`, `Engines`, and `Platforms/{Linux,Windows,MacOS}`).
 - **Compile-Linked Engine Coverage:** Pure C# logic from [`Engines/Kitten`](modules/engines/kitten.md), [`Engines/Kokoro`](modules/engines/kokoro.md), and [`Engines/Mbrola`](modules/engines/mbrola.md) is compile-linked directly into `MoonTTS.Tests` so unit and mutation tests run without requiring native `libespeak-ng` or ONNX Runtime binaries.

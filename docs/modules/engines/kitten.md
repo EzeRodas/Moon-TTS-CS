@@ -3,7 +3,7 @@
 > - **Project / Scope:** `Engines/Kitten` (`MoonTTS.Engine.Kitten.csproj`, executable `kitten-worker`, Native AOT, intentionally excluded from `MoonTTS.slnx`)
 > - **Target Doc:** `docs/modules/engines/kitten.md`
 > - **Inbound Consumers:** Out-of-process host via `EngineWorkerRunner` / `ExternalTtsEngine` (see [engine-host.md](../infrastructure/engine-host.md)) and the binary IPC contract in [engine-protocol.md](../engine-protocol.md)
-> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, `Microsoft.ML.OnnxRuntime` (`1.22.0`), native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Mbrola`; see [mbrola.md](mbrola.md)), and sibling worker context in [kokoro.md](kokoro.md)
+> - **Outbound Dependencies:** `MoonTTS.Engine.Protocol`, `Microsoft.ML.OnnxRuntime` (`1.22.0`), native `libespeak-ng` + `espeak-ng-data` (sourced at build time from `Engines/Native/espeak-ng`; see [mbrola.md](mbrola.md)), and sibling worker context in [kokoro.md](kokoro.md)
 
 ## 1. Purpose & Boundaries
 
@@ -22,15 +22,15 @@
 
 - Engine protocol wire framing, `EngineWorkerBase` command dispatch loop, `EngineWorkerRunner` hosting, or `AudioDsp` DSP implementations — owned by `MoonTTS.Engine.Protocol` ([engine-protocol.md](../engine-protocol.md)).
 - Worker process spawning, model downloading, manifest discovery, or audio playback — owned by host infrastructure ([engine-host.md](../infrastructure/engine-host.md)).
-- Building or shipping the native `libespeak-ng` binaries and `espeak-ng-data` scripts — reused from `Engines/Mbrola` ([mbrola.md](mbrola.md)).
+- Building or shipping the native `libespeak-ng` binaries and `espeak-ng-data` scripts — shared from `Engines/Native/espeak-ng` (`EspeakNativeAssets.targets`).
 - Alternative neural ONNX workers such as Kokoro ([kokoro.md](kokoro.md)).
 
 ## 2. Key Types, Interfaces & Entry Points
 
 | File | Key Types / Entry Points | Role |
 | --- | --- | --- |
-| [MoonTTS.Engine.Kitten.csproj](../../../Engines/Kitten/MoonTTS.Engine.Kitten.csproj) | `kitten-worker` (`net10.0`, `PublishAot=true`, `AllowUnsafeBlocks=true`, `InvariantGlobalization=false`, `StackTraceSupport=true`), `EnsureNativeEspeakAssets` target | Configures Native AOT build, links `MoonTTS.Engine.Protocol` and `Microsoft.ML.OnnxRuntime` `1.22.0`, copies `engine.json`, and pulls `libespeak-ng` runtimes and `espeak-ng-data` from `../Mbrola`. |
-| [engine.json](../../../Engines/Kitten/engine.json) | Engine manifest (`id: "kitten"`, `version: "2.0.0"`, `executable: "kitten-worker"`) | Declares `kitten-tts-2-pico`, `kitten-tts-2-nano`, and `kitten-tts-2-mini` with resource hints (`size`, `ramUsage`, `cpuUsage`), supported languages, and prefixed `downloadFiles` URLs. |
+| [MoonTTS.Engine.Kitten.csproj](../../../Engines/Kitten/MoonTTS.Engine.Kitten.csproj) | `kitten-worker` (`net10.0`, `PublishAot=true`, `AllowUnsafeBlocks=true`, `InvariantGlobalization=false`, `StackTraceSupport=true`), imports `EspeakNativeAssets.targets` | Configures Native AOT build, links `MoonTTS.Engine.Protocol` and `Microsoft.ML.OnnxRuntime` (via `Directory.Packages.props`), copies `engine.json`, and imports shared `libespeak-ng` runtimes and `espeak-ng-data` from `..\Native\espeak-ng`. |
+| [engine.json](../../../Engines/Kitten/engine.json) | Engine manifest (`id: "kitten"`, `version: "2.0.0"`, `executable: "kitten-worker"`) | Declares `kitten-tts-2-pico`, `kitten-tts-2-nano`, and `kitten-tts-2-mini` with resource hints (`size`, `ramUsage`, `cpuUsage`), supported languages, commit-pinned `downloadFiles` URLs, and SHA-256 `fileChecksums`. |
 | [Program.cs](../../../Engines/Kitten/Program.cs) | Top-level entrypoint | Calls `EngineWorkerRunner.RunAsync(output => new KittenWorker(output))`. |
 | [KittenWorker.cs](../../../Engines/Kitten/KittenWorker.cs) | `KittenWorker : EngineWorkerBase` | Implements `GetMetadata`, `ListVoices`, `LoadModelAsync`, `SynthesizeAsync`, `DisposeResources`; manages lazy session/voice caching, warm-up, ONNX execution, and duration-based tail trimming. |
 | [KittenModelConfig.cs](../../../Engines/Kitten/KittenModelConfig.cs) | `KittenRepoConfig`, `KittenLanguageEntry`, `KittenVoiceDescriptor`, `KittenJsonContext` | Defines `config.json` DTOs with case-insensitive dictionary normalization, `ResolveOnnxFile(string weights)`, and AOT JSON serialization context for `KittenRepoConfig` and `Dictionary<string, int>`. |
@@ -130,7 +130,7 @@
   - Linux (`linux-x64`, `linux-arm64`): `libespeak-ng.so`
   - Returning `IntPtr.Zero` falls back to OS default library probing.
 - **Native Data (`espeak-ng-data`):** Loaded from `<BaseDirectory>/espeak-ng-data` if present, otherwise `null` is passed to `espeak_Initialize`.
-- **MSBuild Targets & Runtime Assets:** `MoonTTS.Engine.Kitten.csproj` copies `engine.json`, `..\Mbrola\runtimes\**\native\*`, and `..\Mbrola\espeak-ng-data\**\*` to both output and publish directories. The `EnsureNativeEspeakAssets` target (before `BeforeBuild;AssignTargetPaths`) runs `..\Mbrola\build-native.ps1` on Windows if `win-x64\native\libespeak-ng.dll` or `phontab` is missing, or `..\Mbrola\build-native.sh` on non-Windows if `espeak-ng-data\phontab` is missing, then adds the generated files as `<None>` copy items.
+- **MSBuild Targets & Runtime Assets:** `MoonTTS.Engine.Kitten.csproj` copies `engine.json` and imports [`..\Native\espeak-ng\EspeakNativeAssets.targets`](../../../Engines/Native/espeak-ng/EspeakNativeAssets.targets), which copies `runtimes\**\native\*` and `espeak-ng-data\**\*` and triggers `build-native.{ps1,sh}` (with pinned commit SHAs and SHA-256 tarball verification) if assets are missing.
 
 ## 8. Cross-References & Implementation Notes
 

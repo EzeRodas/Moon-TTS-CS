@@ -17,8 +17,8 @@ Moon-TTS consists of two parts that are compiled separately:
    - `Engines/Kitten`: KittenTTS lightweight ONNX synthesizer (`kitten-worker`).
 
 > [!IMPORTANT]
-> **`Mbrola` and `Kitten` require a one-time native build step (`Engines/Mbrola/build-native.sh`) after a clean clone.**
-> Both engines share the custom-compiled `libespeak-ng` library (which links `numediart/MBROLA` `LibOneChannel` in-memory) and the pruned `espeak-ng-data/` directory. Because `Engines/Mbrola/runtimes/` and `Engines/Mbrola/espeak-ng-data/` are git-ignored, you must run `Engines/Mbrola/build-native.sh` once before publishing `Mbrola` or `Kitten`.
+> **`Mbrola` and `Kitten` require a one-time native build step (`Engines/Native/espeak-ng/build-native.sh`) after a clean clone.**
+> Both engines share the custom-compiled `libespeak-ng` library (which links `numediart/MBROLA` `LibOneChannel` in-memory) and the pruned `espeak-ng-data/` directory via [`Engines/Native/espeak-ng/EspeakNativeAssets.targets`](../../Engines/Native/espeak-ng/EspeakNativeAssets.targets). Because `Engines/Native/espeak-ng/runtimes/` and `Engines/Native/espeak-ng/espeak-ng-data/` are git-ignored, you must run `Engines/Native/espeak-ng/build-native.sh` once (which verifies SHA-256 checksums of the pinned `espeak-ng` and `MBROLA` source tarballs) before publishing `Mbrola` or `Kitten`. Package versions across the solution and engine workers are centrally managed in [`Directory.Packages.props`](../../Directory.Packages.props) (including `Microsoft.Extensions.DependencyInjection` `10.0.11`).
 
 ---
 
@@ -50,7 +50,7 @@ git clone https://github.com/EzeRodas/Moon-TTS-CS.git
 cd Moon-TTS-CS
 
 # 2. Build libespeak-ng.so (with in-memory MBROLA) and espeak-ng-data (required once for Mbrola & Kitten)
-bash Engines/Mbrola/build-native.sh
+bash Engines/Native/espeak-ng/build-native.sh
 
 # 3. Publish the Engine Workers into ~/.local/share/Moon-TTS/engines/
 ENGINES_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Moon-TTS/engines"
@@ -97,7 +97,7 @@ The workflow in [`.github/workflows/release-windows.yml`](../../.github/workflow
 
 1. **.NET 10.0 SDK** (`winget install Microsoft.DotNet.SDK.10`)
 2. **Visual Studio 2022/2026 Build Tools** with the **"Desktop development with C++"** workload installed (required by .NET Native AOT for `link.exe` and the Windows SDK).
-3. **MSYS2** (`winget install MSYS2.MSYS2`) — only required to run `Engines/Mbrola/build-native.sh` once.
+3. **MSYS2** (`winget install MSYS2.MSYS2`) — only required to run `Engines/Native/espeak-ng/build-native.sh` once.
 4. **Inno Setup 6** (`winget install JRSoftware.InnoSetup`) — only required if you want to compile the `MoonTTS-Setup.exe` installer.
 
 #### 2.2 Step 1 — Build `libespeak-ng.dll` & `espeak-ng-data` (MSYS2 UCRT64)
@@ -108,9 +108,9 @@ Open the **MSYS2 UCRT64** terminal, install the build packages, and run `build-n
 pacman -S --needed base-devel autotools git curl python mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-toolchain
 
 cd /c/path/to/Moon-TTS-CS
-bash Engines/Mbrola/build-native.sh
+bash Engines/Native/espeak-ng/build-native.sh
 ```
-This stages `Engines/Mbrola/runtimes/win-x64/native/libespeak-ng.dll` and `Engines/Mbrola/espeak-ng-data/`.
+This stages `Engines/Native/espeak-ng/runtimes/win-x64/native/libespeak-ng.dll` and `Engines/Native/espeak-ng/espeak-ng-data/`.
 
 #### 2.3 Step 2 — Publish the Native AOT Binaries (PowerShell)
 
@@ -171,7 +171,7 @@ git clone https://github.com/EzeRodas/Moon-TTS-CS.git
 cd Moon-TTS-CS
 
 # 2. Build libespeak-ng.dylib and espeak-ng-data
-bash Engines/Mbrola/build-native.sh
+bash Engines/Native/espeak-ng/build-native.sh
 
 # 3. Choose target RID (osx-arm64 for Apple Silicon, osx-x64 for Intel)
 RID="osx-arm64"
