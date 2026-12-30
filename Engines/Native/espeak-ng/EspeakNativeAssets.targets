@@ -1,0 +1,39 @@
+<Project>
+  <PropertyGroup>
+    <EspeakNativeDir>$(MSBuildThisFileDirectory)</EspeakNativeDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(EspeakNativeDir)runtimes\**\native\*"
+          Link="runtimes\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(EspeakNativeDir)espeak-ng-data\**\*"
+          Link="espeak-ng-data\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="EnsureNativeEspeakAssets"
+          BeforeTargets="BeforeBuild;AssignTargetPaths"
+          Condition="($([MSBuild]::IsOSPlatform('Windows')) And (!Exists('$(EspeakNativeDir)runtimes\win-x64\native\libespeak-ng.dll') Or !Exists('$(EspeakNativeDir)espeak-ng-data\phontab'))) Or (!$([MSBuild]::IsOSPlatform('Windows')) And !Exists('$(EspeakNativeDir)espeak-ng-data\phontab'))">
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(EspeakNativeDir)build-native.ps1&quot;" />
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="bash &quot;$(EspeakNativeDir)build-native.sh&quot;" />
+    <ItemGroup>
+      <_EspeakRuntime Include="$(EspeakNativeDir)runtimes\**\native\*" />
+      <_EspeakData Include="$(EspeakNativeDir)espeak-ng-data\**\*" />
+      <None Remove="@(_EspeakRuntime)" />
+      <None Remove="@(_EspeakData)" />
+      <None Include="@(_EspeakRuntime)"
+            Link="runtimes\%(_EspeakRuntime.RecursiveDir)%(_EspeakRuntime.Filename)%(_EspeakRuntime.Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+      <None Include="@(_EspeakData)"
+            Link="espeak-ng-data\%(_EspeakData.RecursiveDir)%(_EspeakData.Filename)%(_EspeakData.Extension)"
+            CopyToOutputDirectory="PreserveNewest"
+            CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

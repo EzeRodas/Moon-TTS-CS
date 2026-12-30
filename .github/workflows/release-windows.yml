@@ -33,7 +33,7 @@ jobs:
 
       - name: Build libespeak-ng.dll (with in-memory MBROLA) and espeak-ng-data
         shell: msys2 {0}
-        run: bash Engines/Mbrola/build-native.sh
+        run: bash Engines/Native/espeak-ng/build-native.sh
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4

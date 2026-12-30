@@ -1,5 +1,5 @@
 # Builds the self-contained Windows x64 libespeak-ng.dll with numediart/MBROLA LibOneChannel
-# linked in-memory (and dynamic MSVC CRT /MD) and stages espeak-ng-data into Engines/Mbrola/.
+# linked in-memory (and dynamic MSVC CRT /MD) and stages espeak-ng-data into Engines/Native/espeak-ng/.
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
