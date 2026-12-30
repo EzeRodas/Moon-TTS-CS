@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:entities="using:MoonTTS.Domain.Entities"
+             x:Class="MoonTTS.Avalonia.Views.Controls.AudioChannelCard"
+             x:Name="Root">
+    <Border Classes="card-section">
+        <StackPanel Spacing="{Binding #Root.CardSpacing}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="ChannelLabel"
+                           Text="{Binding #Root.Title}"
+                           Classes="field-label"
+                           VerticalAlignment="Center"/>
+                <ToggleSwitch Grid.Column="1"
+                              AutomationProperties.LabeledBy="{Binding #ChannelLabel}"
+                              IsChecked="{Binding #Root.IsChannelEnabled, Mode=TwoWay}"
+                              OnContent="" OffContent=""/>
+            </Grid>
+            <ComboBox AutomationProperties.Name="{Binding #Root.Title}"
+                      ItemsSource="{Binding #Root.Devices}"
+                      SelectedItem="{Binding #Root.SelectedDevice, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="entities:AudioDeviceInfo">
+                        <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis"/>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Grid ColumnDefinitions="*,40">
+                <Slider Minimum="0" Maximum="100"
+                        AutomationProperties.Name="{Binding #Root.Title}"
+                        Value="{Binding #Root.Volume, Mode=TwoWay}"/>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding #Root.Volume, StringFormat={}{0}%}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           VerticalAlignment="Center"
+                           HorizontalAlignment="Right"/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</UserControl>

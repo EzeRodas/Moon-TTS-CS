@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:controls="using:MoonTTS.Avalonia.Views.Controls"
+             xmlns:valueObjects="using:MoonTTS.Domain.ValueObjects"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.EngineSettingsTab"
+             x:Name="Root"
+             x:DataType="settingsVm:EngineSettingsViewModel">
+    <StackPanel Spacing="16">
+        <TextBlock Text="{Binding L.Strings.TtsEngineConfigTitle}" Classes="section-title"/>
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock x:Name="AdvActiveModelLabel" Text="{Binding L.Strings.ActiveModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
+            <Button Name="AdvancedInfoBtn" Classes="btn-info"
+                    AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
+                    AutomationProperties.HelpText="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                    ToolTip.Tip="{Binding L.Strings.DownloadEngineInfoTooltip}"
+                    Command="{Binding OpenEngineManagementCommand}">
+                <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
+                      Stroke="{DynamicResource InfoIconBrush}" StrokeThickness="1.8"
+                      StrokeLineCap="Round" StrokeJoin="Round"
+                      Width="14" Height="14" Stretch="Uniform"/>
+            </Button>
+        </StackPanel>
+        <controls:ModelSelectorControl AccessibleName="{Binding L.Strings.ActiveModelLabel}"
+                                       UnavailableTooltip="{Binding L.Strings.DownloadEngineHoverTooltip}"/>
+        <TextBlock Text="{Binding #Root.StatusMessage}"
+                   AutomationProperties.LiveSetting="Polite"
+                   Foreground="{DynamicResource DangerBrush}"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding #Root.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <TextBlock x:Name="AdvVoiceLabel" Text="{Binding L.Strings.VoicePresetLabel}" Classes="field-label"/>
+        <ComboBox AutomationProperties.LabeledBy="{Binding #AdvVoiceLabel}"
+                  ItemsSource="{Binding AvailableVoices}"
+                  SelectedItem="{Binding SelectedVoice}"
+                  PlaceholderText="{Binding VoicePlaceholderText}"
+                  IsEnabled="{Binding !IsLoadingVoices}"
+                  HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="valueObjects:VoiceInfo">
+                    <TextBlock Text="{Binding DisplayName}"/>
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Grid ColumnDefinitions="*,50">
+            <TextBlock x:Name="AdvSpeedLabel" Text="{Binding L.Strings.SynthesisSpeedLabel}" Classes="field-label"/>
+            <TextBlock Grid.Column="1" Text="{Binding SpeechSpeed, StringFormat={}{0:0.0}x}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
+        </Grid>
+        <Slider Minimum="0.5" Maximum="2.0"
+                AutomationProperties.LabeledBy="{Binding #AdvSpeedLabel}"
+                Value="{Binding SpeechSpeed}"/>
+        <TextBlock x:Name="CustomModelsDirLabel" Text="{Binding L.Strings.CustomModelsDirectoryLabel}" Classes="field-label"/>
+        <TextBox AutomationProperties.LabeledBy="{Binding #CustomModelsDirLabel}"
+                 Text="{Binding CustomModelsDirectory}"
+                 PlaceholderText="{Binding L.Strings.CustomModelsDirectoryPlaceholder}"/>
+    </StackPanel>
+</UserControl>

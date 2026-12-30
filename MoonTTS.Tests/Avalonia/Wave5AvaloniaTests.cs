@@ -109,9 +109,9 @@ public sealed class Wave5AvaloniaTests : IDisposable
             engineProvider: _engineProvider);
 
         // Act
-        vm.PrimaryVolume = 42;
-        vm.SpeechSpeed = 1.4f;
-        vm.SelectedVoice = new VoiceInfo("af_bella", "Bella", "en-US");
+        vm.Audio.PrimaryVolume = 42;
+        vm.Engine.SpeechSpeed = 1.4f;
+        vm.Engine.SelectedVoice = new VoiceInfo("af_bella", "Bella", "en-US");
         vm.FlushPendingSave();
 
         // Assert
@@ -144,14 +144,14 @@ public sealed class Wave5AvaloniaTests : IDisposable
             engineProvider: _engineProvider);
 
         // Act: simulate arrow-key highlight over uninstalled item
-        vm.SelectedModel = vm.AvailableModels.First(m => m.Id == uninstalled.Id);
+        vm.Engine.SelectedModel = vm.Engine.AvailableModels.First(m => m.Id == uninstalled.Id);
 
         // Assert: stays in Quick view and surfaces status hint
         Assert.False(vm.IsAdvancedView);
         Assert.False(string.IsNullOrEmpty(vm.ModelStatusMessage));
 
         // Act: simulate explicit activation (click / Enter)
-        vm.ActivateUnavailableModel();
+        vm.Engine.ActivateUnavailableModel();
         await Task.Delay(50);
 
         // Assert: now switches to Engine Management

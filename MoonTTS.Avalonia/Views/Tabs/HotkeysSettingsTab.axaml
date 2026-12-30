@@ -1,0 +1,121 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:entities="using:MoonTTS.Domain.Entities"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.HotkeysSettingsTab"
+             x:Name="Root"
+             x:DataType="settingsVm:HotkeysSettingsViewModel">
+    <StackPanel Spacing="8">
+        <TextBlock Text="{Binding L.Strings.GlobalHotkeysTitle}" Classes="section-title"/>
+
+        <TextBlock Text="{Binding L.Strings.GlobalToggleShortcutLabel}" Classes="field-label"/>
+
+        <!-- Global Toggle Hotkey Detection -->
+        <Grid ColumnDefinitions="*,Auto">
+            <Button Classes="hotkey-btn"
+                    Classes.recording="{Binding IsRecordingToggleHotkey}"
+                    AutomationProperties.Name="{Binding L.Strings.GlobalToggleShortcutLabel}"
+                    Content="{Binding ToggleHotkeyDisplayText}"
+                    Command="{Binding ToggleRecordingToggleHotkeyCommand}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+            <Button Grid.Column="1" Content="{Binding ToggleRecordButtonText}"
+                    Command="{Binding ToggleRecordingToggleHotkeyCommand}"
+                    Classes="btn-primary" Margin="8,0,0,0"/>
+        </Grid>
+
+        <TextBlock x:Name="ActiveProfileLabel" Text="{Binding L.Strings.ActiveProfileLabel}" Classes="field-label"/>
+        <!-- Profile Selector & Editable Row Swap -->
+        <Panel>
+            <!-- Normal Selector Mode -->
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" IsVisible="{Binding !IsEditingProfile}">
+                <ComboBox AutomationProperties.LabeledBy="{Binding #ActiveProfileLabel}"
+                          ItemsSource="{Binding AvailableProfiles}"
+                          SelectedItem="{Binding SelectedProfile}"
+                          HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="entities:HotkeyProfile">
+                            <TextBlock Text="{Binding Name}"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Grid.Column="1" Content="{Binding L.Strings.AddButton}"
+                        Command="{Binding StartAddProfileCommand}"
+                        Classes="btn-primary" Margin="8,0,0,0" Cursor="Hand"/>
+                <Button Grid.Column="2" Content="{Binding L.Strings.RenameButton}"
+                        Command="{Binding StartRenameProfileCommand}"
+                        Classes="btn-primary" Margin="6,0,0,0" Cursor="Hand"/>
+                <Button Grid.Column="3" Content="{Binding L.Strings.DeleteButton}"
+                        Command="{Binding DeleteProfileCommand}"
+                        Classes="btn-danger" Margin="6,0,0,0" Cursor="Hand"/>
+            </Grid>
+
+            <!-- Editable Row Swap Mode -->
+            <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding IsEditingProfile}">
+                <TextBox x:Name="ProfileNameBox"
+                         AutomationProperties.Name="{Binding L.Strings.ProfileNamePlaceholder}"
+                         Text="{Binding NewProfileName}"
+                         PlaceholderText="{Binding L.Strings.ProfileNamePlaceholder}"
+                         HorizontalAlignment="Stretch">
+                    <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding ConfirmAddProfileCommand}"/>
+                    </TextBox.KeyBindings>
+                </TextBox>
+                <Button Grid.Column="1" Content="{Binding L.Strings.SaveButton}"
+                        Command="{Binding ConfirmAddProfileCommand}"
+                        Classes="btn-primary" Margin="8,0,0,0" Cursor="Hand"/>
+                <Button Grid.Column="2" Content="{Binding L.Strings.CancelButton}"
+                        Command="{Binding CancelAddProfileCommand}"
+                        Classes="btn-danger" Margin="6,0,0,0" Cursor="Hand"/>
+            </Grid>
+        </Panel>
+
+        <Border Classes="card-section">
+            <StackPanel Spacing="10">
+                <TextBlock Text="{Binding L.Strings.AddPhraseShortcutLabel}" Classes="field-label"/>
+                <Grid ColumnDefinitions="160,*,Auto">
+                    <!-- Phrase Hotkey Detection -->
+                    <Button Classes="hotkey-btn"
+                            Classes.recording="{Binding IsRecordingPhraseHotkey}"
+                            AutomationProperties.Name="{Binding L.Strings.AddPhraseShortcutLabel}"
+                            Content="{Binding PhraseHotkeyDisplayText}"
+                            Command="{Binding ToggleRecordingPhraseHotkeyCommand}"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox Grid.Column="1"
+                             AutomationProperties.Name="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
+                             Text="{Binding NewHotkeyPhrase}"
+                             PlaceholderText="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
+                             Margin="0,0,6,0"/>
+                    <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding AddHotkeyPhraseCommand}" Classes="btn-primary" Cursor="Hand"/>
+                </Grid>
+                <TextBlock Text="{Binding #Root.StatusMessage}"
+                           AutomationProperties.LiveSetting="Polite"
+                           Foreground="{DynamicResource DangerBrush}"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding #Root.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            </StackPanel>
+        </Border>
+        <ListBox ItemsSource="{Binding HotkeyEntries}"
+                 AutomationProperties.Name="{Binding L.Strings.GlobalHotkeysTitle}"
+                 Height="180"
+                 Classes="data-list">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="entities:HotkeyEntry">
+                    <Grid ColumnDefinitions="120,*,Auto,Auto">
+                        <TextBlock Text="{Binding Hotkey}" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Margin="0,0,4,0" Content="▶"
+                                AutomationProperties.Name="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).L.Strings.PlayHotkeyPhraseAria}"
+                                ToolTip.Tip="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).L.Strings.PlayButton}"
+                                Command="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).PlayHotkeyPhraseCommand}"
+                                CommandParameter="{Binding Id}" Classes="btn-icon"/>
+                        <Button Grid.Column="3" Content="✕"
+                                AutomationProperties.Name="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).L.Strings.DeleteHotkeyAria}"
+                                ToolTip.Tip="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                Command="{Binding #Root.((settingsVm:HotkeysSettingsViewModel)DataContext).DeleteHotkeyPhraseCommand}"
+                                CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:entities="using:MoonTTS.Domain.Entities"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.DictionarySettingsTab"
+             x:Name="Root"
+             x:DataType="settingsVm:DictionarySettingsViewModel">
+    <StackPanel Spacing="16">
+        <TextBlock Text="{Binding L.Strings.PhoneticDictionaryTitle}" Classes="section-title"/>
+        <Border Classes="card-section">
+            <StackPanel Spacing="10">
+                <TextBlock Text="{Binding L.Strings.AddWordReplacementLabel}" Classes="field-label"/>
+                <Grid ColumnDefinitions="*,*,Auto">
+                    <TextBox Text="{Binding NewDictOriginal}"
+                             AutomationProperties.Name="{Binding L.Strings.OriginalWordPlaceholder}"
+                             PlaceholderText="{Binding L.Strings.OriginalWordPlaceholder}"
+                             Margin="0,0,6,0"/>
+                    <TextBox Grid.Column="1"
+                             Text="{Binding NewDictSpelling}"
+                             AutomationProperties.Name="{Binding L.Strings.SpellingReplacementPlaceholder}"
+                             PlaceholderText="{Binding L.Strings.SpellingReplacementPlaceholder}"
+                             Margin="0,0,6,0"/>
+                    <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding AddEntryCommand}" Classes="btn-primary" Cursor="Hand"/>
+                </Grid>
+                <CheckBox Content="{Binding L.Strings.CaseSensitiveCheck}" IsChecked="{Binding NewDictCaseSensitive}"/>
+            </StackPanel>
+        </Border>
+        <ListBox ItemsSource="{Binding Entries}"
+                 AutomationProperties.Name="{Binding L.Strings.PhoneticDictionaryTitle}"
+                 Height="200"
+                 Classes="data-list">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="entities:DictionaryEntry">
+                    <Grid ColumnDefinitions="*,*,Auto">
+                        <TextBlock Text="{Binding Original}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Spelling}" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2"
+                                AutomationProperties.Name="{Binding #Root.((settingsVm:DictionarySettingsViewModel)DataContext).L.Strings.DeleteDictionaryEntryAria}"
+                                ToolTip.Tip="{Binding #Root.((settingsVm:DictionarySettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                Content="✕"
+                                Command="{Binding #Root.((settingsVm:DictionarySettingsViewModel)DataContext).DeleteEntryCommand}"
+                                CommandParameter="{Binding Id}"
+                                Classes="btn-icon btn-delete"/>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

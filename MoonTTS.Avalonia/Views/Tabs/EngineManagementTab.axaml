@@ -1,0 +1,89 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.EngineManagementTab"
+             x:Name="Root"
+             x:DataType="settingsVm:EngineManagementViewModel">
+    <StackPanel Spacing="16">
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L.Strings.EngineManagementTitle}" Classes="section-title"/>
+            <Button Grid.Column="1" Content="{Binding L.Strings.RescanEnginesButton}" Command="{Binding RescanEnginesCommand}" Classes="hotkey-btn" Cursor="Hand"/>
+        </Grid>
+        <TextBlock Text="{Binding L.Strings.EngineManagementDesc}" Classes="section-desc"/>
+        <TextBlock Text="{Binding #Root.StatusMessage}"
+                   AutomationProperties.LiveSetting="Polite"
+                   Foreground="{DynamicResource DangerBrush}"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding #Root.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+        <ItemsControl ItemsSource="{Binding ModelStatuses}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="settingsVm:ModelStatusItem">
+                    <Panel>
+                        <!-- Engine Group Separator & Header -->
+                        <StackPanel IsVisible="{Binding IsSeparator}" Margin="0,14,0,8" Spacing="6">
+                            <Separator Background="{DynamicResource BorderBrush}" Height="1"/>
+                            <TextBlock Text="{Binding SeparatorTitle}" FontSize="13" FontWeight="Bold"
+                                       Foreground="{DynamicResource PrimaryBrush}"/>
+                        </StackPanel>
+
+                        <!-- Model Card -->
+                        <Border Classes="card-section" IsVisible="{Binding !IsSeparator}">
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding Name}" FontWeight="Bold" TextWrapping="Wrap"/>
+                                    <!-- Model Tags: Size, Ram usage, CPU usage, Languages -->
+                                    <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasTags}">
+                                        <Border Classes="model-tag" IsVisible="{Binding SizeTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding SizeTag}" Classes="model-tag-text"/>
+                                        </Border>
+                                        <Border Classes="model-tag" IsVisible="{Binding RamUsageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding RamUsageTag}" Classes="model-tag-text"/>
+                                        </Border>
+                                        <Border Classes="model-tag"
+                                                Classes.cpu-low="{Binding IsCpuLow}"
+                                                Classes.cpu-medium="{Binding IsCpuMedium}"
+                                                Classes.cpu-high="{Binding IsCpuHigh}"
+                                                IsVisible="{Binding CpuUsageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding CpuUsageTag}" Classes="model-tag-text"/>
+                                        </Border>
+                                        <Border Name="LanguageTagBorder"
+                                                Classes="model-tag"
+                                                Focusable="{Binding HasMultipleLanguages}"
+                                                AutomationProperties.Name="{Binding LanguagesPopupText}"
+                                                ToolTip.Tip="{Binding LanguagesPopupText}"
+                                                IsVisible="{Binding LanguageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding LanguageTag}" Classes="model-tag-text" VerticalAlignment="Center"/>
+                                                <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
+                                                      Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
+                                                      StrokeLineCap="Round" StrokeJoin="Round"
+                                                      Width="11" Height="11" Stretch="Uniform"
+                                                      VerticalAlignment="Center"
+                                                      IsVisible="{Binding HasMultipleLanguages}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </WrapPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding L.Strings.InstalledBadge}" Foreground="{DynamicResource SuccessBrush}" FontWeight="Bold"
+                                                   VerticalAlignment="Center" IsVisible="{Binding IsDownloaded}"/>
+                                        <Button Content="{Binding L.Strings.DeleteButton}" Command="{Binding #Root.((settingsVm:EngineManagementViewModel)DataContext).DeleteModelCommand}"
+                                                CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding CanDelete}" Cursor="Hand"/>
+                                        <Button Content="{Binding L.Strings.DownloadButton}" Command="{Binding #Root.((settingsVm:EngineManagementViewModel)DataContext).DownloadModelCommand}"
+                                                CommandParameter="{Binding}" Classes="btn-primary" IsVisible="{Binding CanDownload}" Cursor="Hand"/>
+                                        <Button Content="{Binding L.Strings.CancelDownloadButton}" Command="{Binding #Root.((settingsVm:EngineManagementViewModel)DataContext).CancelDownloadCommand}"
+                                                CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding IsDownloading}" Cursor="Hand"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <ProgressBar Value="{Binding Progress}"
+                                             AutomationProperties.Name="{Binding Name}"
+                                             Minimum="0" Maximum="100" Height="4" CornerRadius="2"
+                                             IsVisible="{Binding IsDownloading}"/>
+                            </StackPanel>
+                        </Border>
+                    </Panel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

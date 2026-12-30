@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:controls="using:MoonTTS.Avalonia.Views.Controls"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.AudioSettingsTab"
+             x:DataType="settingsVm:AudioSettingsViewModel">
+    <StackPanel Spacing="16">
+        <TextBlock Text="{Binding L.Strings.AudioSettingsTitle}" Classes="section-title"/>
+        <controls:AudioChannelCard Title="{Binding L.Strings.AudioPlaybackLabel}"
+                                   CardSpacing="10"
+                                   IsChannelEnabled="{Binding EnablePrimaryPlayback}"
+                                   Devices="{Binding AvailableOutputDevices}"
+                                   SelectedDevice="{Binding SelectedPrimaryDevice}"
+                                   Volume="{Binding PrimaryVolume}"/>
+        <controls:AudioChannelCard Title="{Binding L.Strings.AudioMonitoringVirtualMicLabel}"
+                                   CardSpacing="10"
+                                   IsChannelEnabled="{Binding EnableMonitorPlayback}"
+                                   Devices="{Binding AvailableOutputDevices}"
+                                   SelectedDevice="{Binding SelectedMonitorDevice}"
+                                   Volume="{Binding MonitorVolume}"/>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:entities="using:MoonTTS.Domain.Entities"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.GeneralSettingsTab"
+             x:DataType="settingsVm:GeneralSettingsViewModel">
+    <StackPanel Spacing="16">
+        <TextBlock Text="{Binding L.Strings.GeneralSettingsTitle}" Classes="section-title"/>
+        <TextBlock Text="{Binding L.Strings.GeneralSettingsDesc}" Classes="section-desc"/>
+        <Grid ColumnDefinitions="*,200" Margin="0,0,0,4">
+            <TextBlock x:Name="LanguageSettingLabel" Text="{Binding L.Strings.LanguageLabel}" Classes="field-label" VerticalAlignment="Center"/>
+            <ComboBox Grid.Column="1"
+                      AutomationProperties.LabeledBy="{Binding #LanguageSettingLabel}"
+                      ItemsSource="{Binding AvailableLanguages}"
+                      SelectedItem="{Binding SelectedLanguage}"
+                      HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="entities:LanguageOption">
+                        <TextBlock Text="{Binding DisplayName}"/>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </Grid>
+        <CheckBox Content="{Binding L.Strings.AlwaysOnTopCheck}" IsChecked="{Binding AlwaysOnTop}"/>
+        <CheckBox Content="{Binding L.Strings.HideOnSynthCheck}" IsChecked="{Binding HideOnSynth}"/>
+        <CheckBox Content="{Binding L.Strings.QueueSpeechCheck}" IsChecked="{Binding QueueSpeech}"/>
+        <CheckBox Content="{Binding L.Strings.RememberPositionCheck}" IsChecked="{Binding RememberPosition}"/>
+        <CheckBox Content="{Binding L.Strings.StartMinimizedCheck}" IsChecked="{Binding OpenOnStartup}"/>
+        <CheckBox Content="{Binding L.Strings.CreateVirtualMicCheck}" IsChecked="{Binding CreateMicOnStartup}" IsVisible="{Binding IsLinux}"/>
+        <Button Content="{Binding L.Strings.OpenLogsButton}" Command="{Binding OpenLogsFolderCommand}" Classes="hotkey-btn" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+    </StackPanel>
+</UserControl>

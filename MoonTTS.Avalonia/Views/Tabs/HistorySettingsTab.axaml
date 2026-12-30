@@ -1,0 +1,40 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:entities="using:MoonTTS.Domain.Entities"
+             x:Class="MoonTTS.Avalonia.Views.Tabs.HistorySettingsTab"
+             x:Name="Root"
+             x:DataType="settingsVm:HistorySettingsViewModel">
+    <StackPanel Spacing="16">
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding L.Strings.SynthesisHistoryTitle}" Classes="section-title"/>
+            <Button Grid.Column="1" Content="{Binding L.Strings.ClearAllButton}" Command="{Binding ClearAllCommand}" Classes="btn-danger" Cursor="Hand"/>
+        </Grid>
+        <ListBox ItemsSource="{Binding Entries}"
+                 AutomationProperties.Name="{Binding L.Strings.SynthesisHistoryTitle}"
+                 Height="240"
+                 Classes="data-list">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="entities:HistoryEntry">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Margin="4,0"
+                                AutomationProperties.Name="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).L.Strings.PlayHistoryEntryAria}"
+                                ToolTip.Tip="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).L.Strings.PlayButton}"
+                                Content="▶"
+                                Command="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).PlayItemCommand}"
+                                CommandParameter="{Binding Id}"
+                                Classes="btn-icon"/>
+                        <Button Grid.Column="2"
+                                AutomationProperties.Name="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).L.Strings.DeleteHistoryEntryAria}"
+                                ToolTip.Tip="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).L.Strings.DeleteButton}"
+                                Content="✕"
+                                Command="{Binding #Root.((settingsVm:HistorySettingsViewModel)DataContext).DeleteItemCommand}"
+                                CommandParameter="{Binding Id}"
+                                Classes="btn-icon btn-delete"/>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

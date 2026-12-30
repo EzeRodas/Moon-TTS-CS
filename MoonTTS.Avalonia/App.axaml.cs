@@ -216,6 +216,7 @@ public partial class App : Application
         /* Presentation services and view models */
         services.AddSingleton<MainWindow>();
         services.AddSingleton<IWindowService, WindowService>();
+        services.AddSingleton<IOsShellService, OsShellService>();
         services.AddSingleton<MainViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddSingleton<Func<SettingsViewModel>>(sp => () => sp.GetRequiredService<SettingsViewModel>());

@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+             xmlns:valueObjects="using:MoonTTS.Domain.ValueObjects"
+             x:Class="MoonTTS.Avalonia.Views.Controls.ModelSelectorControl"
+             x:Name="Root"
+             x:DataType="settingsVm:EngineSettingsViewModel">
+    <ComboBox x:Name="SelectorCombo"
+              Classes="model-selector"
+              AutomationProperties.Name="{Binding #Root.AccessibleName}"
+              ItemsSource="{Binding AvailableModels}"
+              SelectedItem="{Binding SelectedModel}"
+              HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="valueObjects:ModelMetadata">
+                <Panel Name="ModelRow"
+                       Background="Transparent"
+                       ToolTip.Tip="{Binding #Root.UnavailableTooltip}"
+                       ToolTip.ShowDelay="300"
+                       PointerPressed="OnModelRowPointerPressed"
+                       KeyDown="OnModelRowKeyDown">
+                    <TextBlock Text="{Binding DisplayName}" IsVisible="{Binding !IsSeparator}"
+                               Classes.unavailable="{Binding !IsSelectable}"/>
+                    <StackPanel IsVisible="{Binding IsSeparator}" Spacing="4" Margin="0,4,0,2">
+                        <Separator Background="{DynamicResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
+                        <TextBlock Text="{Binding DisplayName}" FontSize="10" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                    </StackPanel>
+                </Panel>
+            </DataTemplate>
+        </ComboBox.ItemTemplate>
+    </ComboBox>
+</UserControl>

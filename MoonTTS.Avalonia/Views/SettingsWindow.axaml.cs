@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using MoonTTS.Avalonia.ViewModels;
 using MoonTTS.Domain.ValueObjects;
 
@@ -19,12 +18,12 @@ namespace MoonTTS.Avalonia.Views;
             - SetOwnerWindow(MainWindow) : void
             - ResetToQuickView() : void
             - OnWindowDeactivated(object?, EventArgs) : void
-            - OnModelRowPointerPressed(object?, PointerPressedEventArgs) : void
             - OnWindowPreviewKeyDown(object?, KeyEventArgs) : void
             - IsPureModifierKey(Key) : bool
             - ConvertKeyToStandardString(Key) : string?
             - OnClosing(WindowClosingEventArgs) : void
             - OnDataContextChanged(EventArgs) : void
+            - OnWindowClosed(object?, EventArgs) : void
             - OnViewModelPropertyChanged(object?, PropertyChangedEventArgs) : void
             - RepositionWindow(bool) : void
 */
@@ -107,22 +106,6 @@ public partial class SettingsWindow : Window
         }, DispatcherPriority.Input);
     }
 
-    /* Intercepts clicks on uninstalled models in the dropdown before ComboBoxItem selects them,
-       closing the dropdown and redirecting to the Engine Management tab instead */
-    private void OnModelRowPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is not Control { DataContext: ModelMetadata { IsUnavailable: true } } row)
-            return;
-
-        e.Handled = true;
-
-        if (row.FindAncestorOfType<ComboBox>() is { } comboBox)
-            comboBox.IsDropDownOpen = false;
-
-        if (DataContext is SettingsViewModel vm)
-            vm.ActivateUnavailableModel();
-    }
-
     /* Intercepts hotkey recording keys and handles contextual Escape dismissal across modes */
     private void OnWindowPreviewKeyDown(object? sender, KeyEventArgs e)
     {
@@ -192,23 +175,6 @@ public partial class SettingsWindow : Window
                 e.Handled = true;
             }
         }
-    }
-
-    /* Allows keyboard users on a model ComboBox to press Enter on an unavailable model to open Engine Management */
-    private void OnModelRowKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter && e.Key != Key.Space)
-            return;
-
-        if (sender is not Control { DataContext: ModelMetadata { IsUnavailable: true } } row)
-            return;
-
-        e.Handled = true;
-        if (row.FindAncestorOfType<ComboBox>() is { } comboBox)
-            comboBox.IsDropDownOpen = false;
-
-        if (DataContext is SettingsViewModel vm)
-            vm.ActivateUnavailableModel();
     }
 
     /* Checks if the key is purely a modifier or system/lock key that should not terminate recording */
@@ -317,7 +283,7 @@ public partial class SettingsWindow : Window
                 if (vm.IsAdvancedView)
                     AdvGeneralNavBtn?.Focus();
                 else
-                    QuickModelCombo?.Focus();
+                    QuickModelSelector?.FocusComboBox();
             }, DispatcherPriority.Input);
         }
     }

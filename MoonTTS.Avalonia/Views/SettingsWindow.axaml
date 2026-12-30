@@ -1,10 +1,10 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MoonTTS.Avalonia.ViewModels"
-        xmlns:settingsVm="using:MoonTTS.Avalonia.ViewModels.Settings"
+        xmlns:controls="using:MoonTTS.Avalonia.Views.Controls"
+        xmlns:tabs="using:MoonTTS.Avalonia.Views.Tabs"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:entities="using:MoonTTS.Domain.Entities"
         xmlns:valueObjects="using:MoonTTS.Domain.ValueObjects"
         mc:Ignorable="d" d:DesignWidth="760" d:DesignHeight="540"
         x:Class="MoonTTS.Avalonia.Views.SettingsWindow"
@@ -90,42 +90,21 @@
                                           Width="14" Height="14" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
-                            <ComboBox Grid.Column="1"
-                                      x:Name="QuickModelCombo"
-                                      Classes="model-selector"
-                                      AutomationProperties.LabeledBy="{Binding #QuickModelLabel}"
-                                      ItemsSource="{Binding AvailableModels}"
-                                      SelectedItem="{Binding SelectedModel}"
-                                      HorizontalAlignment="Stretch">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate x:DataType="valueObjects:ModelMetadata">
-                                        <Panel Name="ModelRow"
-                                               Background="Transparent"
-                                               ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
-                                               ToolTip.ShowDelay="300"
-                                               PointerPressed="OnModelRowPointerPressed"
-                                               KeyDown="OnModelRowKeyDown">
-                                            <TextBlock Text="{Binding DisplayName}" IsVisible="{Binding !IsSeparator}"
-                                                       Classes.unavailable="{Binding !IsSelectable}"/>
-                                            <StackPanel IsVisible="{Binding IsSeparator}" Spacing="4" Margin="0,4,0,2">
-                                                <Separator Background="{DynamicResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
-                                                <TextBlock Text="{Binding DisplayName}" FontSize="10" FontWeight="Bold"
-                                                           Foreground="{DynamicResource TextMutedBrush}"/>
-                                            </StackPanel>
-                                        </Panel>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                            </ComboBox>
+                            <controls:ModelSelectorControl Grid.Column="1"
+                                                           x:Name="QuickModelSelector"
+                                                           DataContext="{Binding Engine}"
+                                                           AccessibleName="{Binding L.Strings.ModelLabel}"
+                                                           UnavailableTooltip="{Binding L.Strings.DownloadEngineHoverTooltip}"/>
                         </Grid>
 
                         <Grid ColumnDefinitions="82,*">
                             <TextBlock x:Name="QuickVoiceLabel" Text="{Binding L.Strings.VoiceLabel}" Classes="field-label" VerticalAlignment="Center"/>
                             <ComboBox Grid.Column="1"
                                       AutomationProperties.LabeledBy="{Binding #QuickVoiceLabel}"
-                                      ItemsSource="{Binding AvailableVoices}"
-                                      SelectedItem="{Binding SelectedVoice}"
-                                      PlaceholderText="{Binding VoicePlaceholderText}"
-                                      IsEnabled="{Binding !IsLoadingVoices}"
+                                      ItemsSource="{Binding Engine.AvailableVoices}"
+                                      SelectedItem="{Binding Engine.SelectedVoice}"
+                                      PlaceholderText="{Binding Engine.VoicePlaceholderText}"
+                                      IsEnabled="{Binding !Engine.IsLoadingVoices}"
                                       HorizontalAlignment="Stretch">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate x:DataType="valueObjects:VoiceInfo">
@@ -138,66 +117,18 @@
                 </Border>
 
                 <!-- Audio Output -->
-                <Border Classes="card-section">
-                    <StackPanel Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock x:Name="QuickPrimaryLabel" Text="{Binding L.Strings.AudioOutputLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                            <ToggleSwitch Grid.Column="1"
-                                          AutomationProperties.LabeledBy="{Binding #QuickPrimaryLabel}"
-                                          IsChecked="{Binding EnablePrimaryPlayback}"
-                                          OnContent="" OffContent=""/>
-                        </Grid>
-                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioOutputLabel}"
-                                  ItemsSource="{Binding AvailableOutputDevices}"
-                                  SelectedItem="{Binding SelectedPrimaryDevice}"
-                                  HorizontalAlignment="Stretch">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate x:DataType="entities:AudioDeviceInfo">
-                                    <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Grid ColumnDefinitions="*,40">
-                            <Slider Minimum="0" Maximum="100"
-                                    AutomationProperties.Name="{Binding L.Strings.AudioOutputLabel}"
-                                    Value="{Binding PrimaryVolume}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding PrimaryVolume, StringFormat={}{0}%}"
-                                       FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                <controls:AudioChannelCard Title="{Binding L.Strings.AudioOutputLabel}"
+                                           IsChannelEnabled="{Binding Audio.EnablePrimaryPlayback}"
+                                           Devices="{Binding Audio.AvailableOutputDevices}"
+                                           SelectedDevice="{Binding Audio.SelectedPrimaryDevice}"
+                                           Volume="{Binding Audio.PrimaryVolume}"/>
 
                 <!-- Audio Monitoring -->
-                <Border Classes="card-section">
-                    <StackPanel Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock x:Name="QuickMonitorLabel" Text="{Binding L.Strings.MonitoringLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                            <ToggleSwitch Grid.Column="1"
-                                          AutomationProperties.LabeledBy="{Binding #QuickMonitorLabel}"
-                                          IsChecked="{Binding EnableMonitorPlayback}"
-                                          OnContent="" OffContent=""/>
-                        </Grid>
-                        <ComboBox AutomationProperties.Name="{Binding L.Strings.MonitoringLabel}"
-                                  ItemsSource="{Binding AvailableOutputDevices}"
-                                  SelectedItem="{Binding SelectedMonitorDevice}"
-                                  HorizontalAlignment="Stretch">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate x:DataType="entities:AudioDeviceInfo">
-                                    <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <Grid ColumnDefinitions="*,40">
-                            <Slider Minimum="0" Maximum="100"
-                                    AutomationProperties.Name="{Binding L.Strings.MonitoringLabel}"
-                                    Value="{Binding MonitorVolume}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding MonitorVolume, StringFormat={}{0}%}"
-                                       FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"
-                                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                <controls:AudioChannelCard Title="{Binding L.Strings.MonitoringLabel}"
+                                           IsChannelEnabled="{Binding Audio.EnableMonitorPlayback}"
+                                           Devices="{Binding Audio.AvailableOutputDevices}"
+                                           SelectedDevice="{Binding Audio.SelectedMonitorDevice}"
+                                           Volume="{Binding Audio.MonitorVolume}"/>
             </StackPanel>
         </Border>
 
@@ -268,430 +199,23 @@
                 <Border Grid.Column="1" Padding="24" Background="{DynamicResource SurfaceBrush}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <Panel>
-                            <!-- General Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.General}}">
-                                <TextBlock Text="{Binding L.Strings.GeneralSettingsTitle}" Classes="section-title"/>
-                                <TextBlock Text="{Binding L.Strings.GeneralSettingsDesc}" Classes="section-desc"/>
-                                <Grid ColumnDefinitions="*,200" Margin="0,0,0,4">
-                                    <TextBlock x:Name="LanguageSettingLabel" Text="{Binding L.Strings.LanguageLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                                    <ComboBox Grid.Column="1"
-                                              AutomationProperties.LabeledBy="{Binding #LanguageSettingLabel}"
-                                              ItemsSource="{Binding AvailableLanguages}"
-                                              SelectedItem="{Binding SelectedLanguage}"
-                                              HorizontalAlignment="Stretch">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="entities:LanguageOption">
-                                                <TextBlock Text="{Binding DisplayName}"/>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </Grid>
-                                <CheckBox Content="{Binding L.Strings.AlwaysOnTopCheck}" IsChecked="{Binding AlwaysOnTop}"/>
-                                <CheckBox Content="{Binding L.Strings.HideOnSynthCheck}" IsChecked="{Binding HideOnSynth}"/>
-                                <CheckBox Content="{Binding L.Strings.QueueSpeechCheck}" IsChecked="{Binding QueueSpeech}"/>
-                                <CheckBox Content="{Binding L.Strings.RememberPositionCheck}" IsChecked="{Binding RememberPosition}"/>
-                                <CheckBox Content="{Binding L.Strings.StartMinimizedCheck}" IsChecked="{Binding OpenOnStartup}"/>
-                                <CheckBox Content="{Binding L.Strings.CreateVirtualMicCheck}" IsChecked="{Binding CreateMicOnStartup}" IsVisible="{Binding IsLinux}"/>
-                                <Button Content="{Binding L.Strings.OpenLogsButton}" Command="{Binding OpenLogsFolderCommand}" Classes="hotkey-btn" HorizontalAlignment="Left" Margin="0,4,0,0"/>
-                            </StackPanel>
-
-                            <!-- Audio Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Audio}}">
-                                <TextBlock Text="{Binding L.Strings.AudioSettingsTitle}" Classes="section-title"/>
-                                <Border Classes="card-section">
-                                    <StackPanel Spacing="10">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock x:Name="AdvPrimaryLabel" Text="{Binding L.Strings.AudioPlaybackLabel}" Classes="field-label"/>
-                                            <ToggleSwitch Grid.Column="1"
-                                                          AutomationProperties.LabeledBy="{Binding #AdvPrimaryLabel}"
-                                                          IsChecked="{Binding EnablePrimaryPlayback}"
-                                                          OnContent="" OffContent=""/>
-                                        </Grid>
-                                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioPlaybackLabel}"
-                                                  ItemsSource="{Binding AvailableOutputDevices}"
-                                                  SelectedItem="{Binding SelectedPrimaryDevice}"
-                                                  HorizontalAlignment="Stretch">
-                                            <ComboBox.ItemTemplate><DataTemplate x:DataType="entities:AudioDeviceInfo"><TextBlock Text="{Binding DeviceName}"/></DataTemplate></ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <Grid ColumnDefinitions="*,40">
-                                            <Slider Minimum="0" Maximum="100"
-                                                    AutomationProperties.Name="{Binding L.Strings.AudioPlaybackLabel}"
-                                                    Value="{Binding PrimaryVolume}"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding PrimaryVolume, StringFormat={}{0}%}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
-                                <Border Classes="card-section">
-                                    <StackPanel Spacing="10">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock x:Name="AdvMonitorLabel" Text="{Binding L.Strings.AudioMonitoringVirtualMicLabel}" Classes="field-label"/>
-                                            <ToggleSwitch Grid.Column="1"
-                                                          AutomationProperties.LabeledBy="{Binding #AdvMonitorLabel}"
-                                                          IsChecked="{Binding EnableMonitorPlayback}"
-                                                          OnContent="" OffContent=""/>
-                                        </Grid>
-                                        <ComboBox AutomationProperties.Name="{Binding L.Strings.AudioMonitoringVirtualMicLabel}"
-                                                  ItemsSource="{Binding AvailableOutputDevices}"
-                                                  SelectedItem="{Binding SelectedMonitorDevice}"
-                                                  HorizontalAlignment="Stretch">
-                                            <ComboBox.ItemTemplate><DataTemplate x:DataType="entities:AudioDeviceInfo"><TextBlock Text="{Binding DeviceName}"/></DataTemplate></ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <Grid ColumnDefinitions="*,40">
-                                            <Slider Minimum="0" Maximum="100"
-                                                    AutomationProperties.Name="{Binding L.Strings.AudioMonitoringVirtualMicLabel}"
-                                                    Value="{Binding MonitorVolume}"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding MonitorVolume, StringFormat={}{0}%}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-
-                            <!-- Dictionary Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Dictionary}}">
-                                <TextBlock Text="{Binding L.Strings.PhoneticDictionaryTitle}" Classes="section-title"/>
-                                <Border Classes="card-section">
-                                    <StackPanel Spacing="10">
-                                        <TextBlock Text="{Binding L.Strings.AddWordReplacementLabel}" Classes="field-label"/>
-                                        <Grid ColumnDefinitions="*,*,Auto">
-                                            <TextBox Text="{Binding Dictionary.NewDictOriginal}"
-                                                     AutomationProperties.Name="{Binding L.Strings.OriginalWordPlaceholder}"
-                                                     PlaceholderText="{Binding L.Strings.OriginalWordPlaceholder}"
-                                                     Margin="0,0,6,0"/>
-                                            <TextBox Grid.Column="1"
-                                                     Text="{Binding Dictionary.NewDictSpelling}"
-                                                     AutomationProperties.Name="{Binding L.Strings.SpellingReplacementPlaceholder}"
-                                                     PlaceholderText="{Binding L.Strings.SpellingReplacementPlaceholder}"
-                                                     Margin="0,0,6,0"/>
-                                            <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding Dictionary.AddEntryCommand}" Classes="btn-primary" Cursor="Hand"/>
-                                        </Grid>
-                                        <CheckBox Content="{Binding L.Strings.CaseSensitiveCheck}" IsChecked="{Binding Dictionary.NewDictCaseSensitive}"/>
-                                    </StackPanel>
-                                </Border>
-                                <ListBox ItemsSource="{Binding Dictionary.Entries}"
-                                         AutomationProperties.Name="{Binding L.Strings.PhoneticDictionaryTitle}"
-                                         Height="200"
-                                         Classes="data-list">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="entities:DictionaryEntry">
-                                            <Grid ColumnDefinitions="*,*,Auto">
-                                                <TextBlock Text="{Binding Original}" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Spelling}" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center"/>
-                                                <Button Grid.Column="2"
-                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteDictionaryEntryAria}"
-                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
-                                                        Content="✕"
-                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Dictionary.DeleteEntryCommand}"
-                                                        CommandParameter="{Binding Id}"
-                                                        Classes="btn-icon btn-delete"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </StackPanel>
-
-                            <!-- TTS Engine Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Engine}}">
-                                <TextBlock Text="{Binding L.Strings.TtsEngineConfigTitle}" Classes="section-title"/>
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBlock x:Name="AdvActiveModelLabel" Text="{Binding L.Strings.ActiveModelLabel}" Classes="field-label" VerticalAlignment="Center"/>
-                                    <Button Name="AdvancedInfoBtn" Classes="btn-info"
-                                            AutomationProperties.Name="{Binding L.Strings.EngineManagementInfoAria}"
-                                            AutomationProperties.HelpText="{Binding L.Strings.DownloadEngineInfoTooltip}"
-                                            ToolTip.Tip="{Binding L.Strings.DownloadEngineInfoTooltip}"
-                                            Command="{Binding NavigateToEngineManagementCommand}">
-                                        <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
-                                              Stroke="{DynamicResource InfoIconBrush}" StrokeThickness="1.8"
-                                              StrokeLineCap="Round" StrokeJoin="Round"
-                                              Width="14" Height="14" Stretch="Uniform"/>
-                                    </Button>
-                                </StackPanel>
-                                <ComboBox Classes="model-selector"
-                                          AutomationProperties.LabeledBy="{Binding #AdvActiveModelLabel}"
-                                          ItemsSource="{Binding AvailableModels}"
-                                          SelectedItem="{Binding SelectedModel}"
-                                          HorizontalAlignment="Stretch">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="valueObjects:ModelMetadata">
-                                            <Panel Name="ModelRow"
-                                                   Background="Transparent"
-                                                   ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DownloadEngineHoverTooltip}"
-                                                   ToolTip.ShowDelay="300"
-                                                   PointerPressed="OnModelRowPointerPressed"
-                                                   KeyDown="OnModelRowKeyDown">
-                                                <TextBlock Text="{Binding DisplayName}" IsVisible="{Binding !IsSeparator}"
-                                                           Classes.unavailable="{Binding !IsSelectable}"/>
-                                                <StackPanel IsVisible="{Binding IsSeparator}" Spacing="4" Margin="0,4,0,2">
-                                                    <Separator Background="{DynamicResource BorderBrush}" Height="1" Margin="0,0,0,2"/>
-                                                    <TextBlock Text="{Binding DisplayName}" FontSize="10" FontWeight="Bold"
-                                                               Foreground="{DynamicResource TextMutedBrush}"/>
-                                                </StackPanel>
-                                            </Panel>
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <TextBlock Text="{Binding ModelStatusMessage}"
-                                           AutomationProperties.LiveSetting="Polite"
-                                           Foreground="{DynamicResource DangerBrush}"
-                                           TextWrapping="Wrap"
-                                           IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                                <TextBlock x:Name="AdvVoiceLabel" Text="{Binding L.Strings.VoicePresetLabel}" Classes="field-label"/>
-                                <ComboBox AutomationProperties.LabeledBy="{Binding #AdvVoiceLabel}"
-                                          ItemsSource="{Binding AvailableVoices}"
-                                          SelectedItem="{Binding SelectedVoice}"
-                                          PlaceholderText="{Binding VoicePlaceholderText}"
-                                          IsEnabled="{Binding !IsLoadingVoices}"
-                                          HorizontalAlignment="Stretch">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="valueObjects:VoiceInfo">
-                                            <TextBlock Text="{Binding DisplayName}"/>
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <Grid ColumnDefinitions="*,50">
-                                    <TextBlock x:Name="AdvSpeedLabel" Text="{Binding L.Strings.SynthesisSpeedLabel}" Classes="field-label"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding SpeechSpeed, StringFormat={}{0:0.0}x}" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
-                                </Grid>
-                                <Slider Minimum="0.5" Maximum="2.0"
-                                        AutomationProperties.LabeledBy="{Binding #AdvSpeedLabel}"
-                                        Value="{Binding SpeechSpeed}"/>
-                                <TextBlock x:Name="CustomModelsDirLabel" Text="{Binding L.Strings.CustomModelsDirectoryLabel}" Classes="field-label"/>
-                                <TextBox AutomationProperties.LabeledBy="{Binding #CustomModelsDirLabel}"
-                                         Text="{Binding CustomModelsDirectory}"
-                                         PlaceholderText="{Binding L.Strings.CustomModelsDirectoryPlaceholder}"/>
-                            </StackPanel>
-
-                            <!-- Engine Management Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.EngineManagement}}">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="{Binding L.Strings.EngineManagementTitle}" Classes="section-title"/>
-                                    <Button Grid.Column="1" Content="{Binding L.Strings.RescanEnginesButton}" Command="{Binding EngineManagement.RescanEnginesCommand}" Classes="hotkey-btn" Cursor="Hand"/>
-                                </Grid>
-                                <TextBlock Text="{Binding L.Strings.EngineManagementDesc}" Classes="section-desc"/>
-                                <TextBlock Text="{Binding ModelStatusMessage}"
-                                           AutomationProperties.LiveSetting="Polite"
-                                           Foreground="{DynamicResource DangerBrush}"
-                                           TextWrapping="Wrap"
-                                           IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-
-                                <ItemsControl ItemsSource="{Binding EngineManagement.ModelStatuses}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="settingsVm:ModelStatusItem">
-                                            <Panel>
-                                                <!-- Engine Group Separator & Header -->
-                                                <StackPanel IsVisible="{Binding IsSeparator}" Margin="0,14,0,8" Spacing="6">
-                                                    <Separator Background="{DynamicResource BorderBrush}" Height="1"/>
-                                                    <TextBlock Text="{Binding SeparatorTitle}" FontSize="13" FontWeight="Bold"
-                                                               Foreground="{DynamicResource PrimaryBrush}"/>
-                                                </StackPanel>
-
-                                                <!-- Model Card -->
-                                                <Border Classes="card-section" IsVisible="{Binding !IsSeparator}">
-                                                    <StackPanel Spacing="8">
-                                                        <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" TextWrapping="Wrap"/>
-                                                            <!-- Model Tags: Size, Ram usage, CPU usage, Languages -->
-                                                            <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasTags}">
-                                                                <Border Classes="model-tag" IsVisible="{Binding SizeTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                                    <TextBlock Text="{Binding SizeTag}" Classes="model-tag-text"/>
-                                                                </Border>
-                                                                <Border Classes="model-tag" IsVisible="{Binding RamUsageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                                    <TextBlock Text="{Binding RamUsageTag}" Classes="model-tag-text"/>
-                                                                </Border>
-                                                                <Border Classes="model-tag"
-                                                                        Classes.cpu-low="{Binding IsCpuLow}"
-                                                                        Classes.cpu-medium="{Binding IsCpuMedium}"
-                                                                        Classes.cpu-high="{Binding IsCpuHigh}"
-                                                                        IsVisible="{Binding CpuUsageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                                    <TextBlock Text="{Binding CpuUsageTag}" Classes="model-tag-text"/>
-                                                                </Border>
-                                                                <Border Name="LanguageTagBorder"
-                                                                        Classes="model-tag"
-                                                                        Focusable="{Binding HasMultipleLanguages}"
-                                                                        AutomationProperties.Name="{Binding LanguagesPopupText}"
-                                                                        ToolTip.Tip="{Binding LanguagesPopupText}"
-                                                                        IsVisible="{Binding LanguageTag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                        <TextBlock Text="{Binding LanguageTag}" Classes="model-tag-text" VerticalAlignment="Center"/>
-                                                                        <Path Data="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 16v-4 M12 8h.01"
-                                                                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8"
-                                                                              StrokeLineCap="Round" StrokeJoin="Round"
-                                                                              Width="11" Height="11" Stretch="Uniform"
-                                                                              VerticalAlignment="Center"
-                                                                              IsVisible="{Binding HasMultipleLanguages}"/>
-                                                                    </StackPanel>
-                                                                </Border>
-                                                            </WrapPanel>
-                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding L.Strings.InstalledBadge}" Foreground="{DynamicResource SuccessBrush}" FontWeight="Bold"
-                                                                           VerticalAlignment="Center" IsVisible="{Binding IsDownloaded}"/>
-                                                                <Button Content="{Binding L.Strings.DeleteButton}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).EngineManagement.DeleteModelCommand}"
-                                                                        CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding CanDelete}" Cursor="Hand"/>
-                                                                <Button Content="{Binding L.Strings.DownloadButton}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).EngineManagement.DownloadModelCommand}"
-                                                                        CommandParameter="{Binding}" Classes="btn-primary" IsVisible="{Binding CanDownload}" Cursor="Hand"/>
-                                                                <Button Content="{Binding L.Strings.CancelDownloadButton}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).EngineManagement.CancelDownloadCommand}"
-                                                                        CommandParameter="{Binding}" Classes="btn-danger" IsVisible="{Binding IsDownloading}" Cursor="Hand"/>
-                                                            </StackPanel>
-                                                        </StackPanel>
-                                                        <ProgressBar Value="{Binding Progress}"
-                                                                     AutomationProperties.Name="{Binding Name}"
-                                                                     Minimum="0" Maximum="100" Height="4" CornerRadius="2"
-                                                                     IsVisible="{Binding IsDownloading}"/>
-                                                    </StackPanel>
-                                                </Border>
-                                            </Panel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-
-                            <!-- Hotkeys Tab -->
-                            <StackPanel Spacing="8" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Hotkeys}}">
-                                <TextBlock Text="{Binding L.Strings.GlobalHotkeysTitle}" Classes="section-title"/>
-
-                                <TextBlock Text="{Binding L.Strings.GlobalToggleShortcutLabel}" Classes="field-label"/>
-
-                                <!-- Global Toggle Hotkey Detection -->
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <Button Classes="hotkey-btn"
-                                            Classes.recording="{Binding Hotkeys.IsRecordingToggleHotkey}"
-                                            AutomationProperties.Name="{Binding L.Strings.GlobalToggleShortcutLabel}"
-                                            Content="{Binding Hotkeys.ToggleHotkeyDisplayText}"
-                                            Command="{Binding Hotkeys.ToggleRecordingToggleHotkeyCommand}"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                                    <Button Grid.Column="1" Content="{Binding Hotkeys.ToggleRecordButtonText}"
-                                            Command="{Binding Hotkeys.ToggleRecordingToggleHotkeyCommand}"
-                                            Classes="btn-primary" Margin="8,0,0,0"/>
-                                </Grid>
-
-                                <TextBlock x:Name="ActiveProfileLabel" Text="{Binding L.Strings.ActiveProfileLabel}" Classes="field-label"/>
-                                <!-- Profile Selector & Editable Row Swap -->
-                                <Panel>
-                                    <!-- Normal Selector Mode -->
-                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" IsVisible="{Binding !Hotkeys.IsEditingProfile}">
-                                        <ComboBox AutomationProperties.LabeledBy="{Binding #ActiveProfileLabel}"
-                                                  ItemsSource="{Binding Hotkeys.AvailableProfiles}"
-                                                  SelectedItem="{Binding Hotkeys.SelectedProfile}"
-                                                  HorizontalAlignment="Stretch">
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate x:DataType="entities:HotkeyProfile">
-                                                    <TextBlock Text="{Binding Name}"/>
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <Button Grid.Column="1" Content="{Binding L.Strings.AddButton}"
-                                                Command="{Binding Hotkeys.StartAddProfileCommand}"
-                                                Classes="btn-primary" Margin="8,0,0,0" Cursor="Hand"/>
-                                        <Button Grid.Column="2" Content="{Binding L.Strings.RenameButton}"
-                                                Command="{Binding Hotkeys.StartRenameProfileCommand}"
-                                                Classes="btn-primary" Margin="6,0,0,0" Cursor="Hand"/>
-                                        <Button Grid.Column="3" Content="{Binding L.Strings.DeleteButton}"
-                                                Command="{Binding Hotkeys.DeleteProfileCommand}"
-                                                Classes="btn-danger" Margin="6,0,0,0" Cursor="Hand"/>
-                                    </Grid>
-
-                                    <!-- Editable Row Swap Mode -->
-                                    <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding Hotkeys.IsEditingProfile}">
-                                        <TextBox x:Name="ProfileNameBox"
-                                                 AutomationProperties.Name="{Binding L.Strings.ProfileNamePlaceholder}"
-                                                 Text="{Binding Hotkeys.NewProfileName}"
-                                                 PlaceholderText="{Binding L.Strings.ProfileNamePlaceholder}"
-                                                 HorizontalAlignment="Stretch">
-                                            <TextBox.KeyBindings>
-                                                <KeyBinding Gesture="Enter" Command="{Binding Hotkeys.ConfirmAddProfileCommand}"/>
-                                            </TextBox.KeyBindings>
-                                        </TextBox>
-                                        <Button Grid.Column="1" Content="{Binding L.Strings.SaveButton}"
-                                                Command="{Binding Hotkeys.ConfirmAddProfileCommand}"
-                                                Classes="btn-primary" Margin="8,0,0,0" Cursor="Hand"/>
-                                        <Button Grid.Column="2" Content="{Binding L.Strings.CancelButton}"
-                                                Command="{Binding Hotkeys.CancelAddProfileCommand}"
-                                                Classes="btn-danger" Margin="6,0,0,0" Cursor="Hand"/>
-                                    </Grid>
-                                </Panel>
-
-                                <Border Classes="card-section">
-                                    <StackPanel Spacing="10">
-                                        <TextBlock Text="{Binding L.Strings.AddPhraseShortcutLabel}" Classes="field-label"/>
-                                        <Grid ColumnDefinitions="160,*,Auto">
-                                            <!-- Phrase Hotkey Detection -->
-                                            <Button Classes="hotkey-btn"
-                                                    Classes.recording="{Binding Hotkeys.IsRecordingPhraseHotkey}"
-                                                    AutomationProperties.Name="{Binding L.Strings.AddPhraseShortcutLabel}"
-                                                    Content="{Binding Hotkeys.PhraseHotkeyDisplayText}"
-                                                    Command="{Binding Hotkeys.ToggleRecordingPhraseHotkeyCommand}"
-                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBox Grid.Column="1"
-                                                     AutomationProperties.Name="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
-                                                     Text="{Binding Hotkeys.NewHotkeyPhrase}"
-                                                     PlaceholderText="{Binding L.Strings.PhraseToSynthesizePlaceholder}"
-                                                     Margin="0,0,6,0"/>
-                                            <Button Grid.Column="2" Content="{Binding L.Strings.AddButton}" Command="{Binding Hotkeys.AddHotkeyPhraseCommand}" Classes="btn-primary" Cursor="Hand"/>
-                                        </Grid>
-                                        <TextBlock Text="{Binding ModelStatusMessage}"
-                                                   AutomationProperties.LiveSetting="Polite"
-                                                   Foreground="{DynamicResource DangerBrush}"
-                                                   TextWrapping="Wrap"
-                                                   IsVisible="{Binding ModelStatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                                    </StackPanel>
-                                </Border>
-                                <ListBox ItemsSource="{Binding Hotkeys.HotkeyEntries}"
-                                         AutomationProperties.Name="{Binding L.Strings.GlobalHotkeysTitle}"
-                                         Height="180"
-                                         Classes="data-list">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="entities:HotkeyEntry">
-                                            <Grid ColumnDefinitions="120,*,Auto,Auto">
-                                                <TextBlock Text="{Binding Hotkey}" FontWeight="Bold" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Button Grid.Column="2" Margin="0,0,4,0" Content="▶"
-                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHotkeyPhraseAria}"
-                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}"
-                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.PlayHotkeyPhraseCommand}"
-                                                        CommandParameter="{Binding Id}" Classes="btn-icon"/>
-                                                <Button Grid.Column="3" Content="✕"
-                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHotkeyAria}"
-                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
-                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).Hotkeys.DeleteHotkeyPhraseCommand}"
-                                                        CommandParameter="{Binding Id}" Classes="btn-icon btn-delete"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </StackPanel>
-
-                            <!-- History Tab -->
-                            <StackPanel Spacing="16" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.History}}">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="{Binding L.Strings.SynthesisHistoryTitle}" Classes="section-title"/>
-                                    <Button Grid.Column="1" Content="{Binding L.Strings.ClearAllButton}" Command="{Binding History.ClearAllCommand}" Classes="btn-danger" Cursor="Hand"/>
-                                </Grid>
-                                <ListBox ItemsSource="{Binding History.Entries}"
-                                         AutomationProperties.Name="{Binding L.Strings.SynthesisHistoryTitle}"
-                                         Height="240"
-                                         Classes="data-list">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="entities:HistoryEntry">
-                                            <Grid ColumnDefinitions="*,Auto,Auto">
-                                                <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center"/>
-                                                <Button Grid.Column="1" Margin="4,0"
-                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayHistoryEntryAria}"
-                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.PlayButton}"
-                                                        Content="▶"
-                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.PlayItemCommand}"
-                                                        CommandParameter="{Binding Id}"
-                                                        Classes="btn-icon"/>
-                                                <Button Grid.Column="2"
-                                                        AutomationProperties.Name="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteHistoryEntryAria}"
-                                                        ToolTip.Tip="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).L.Strings.DeleteButton}"
-                                                        Content="✕"
-                                                        Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).History.DeleteItemCommand}"
-                                                        CommandParameter="{Binding Id}"
-                                                        Classes="btn-icon btn-delete"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </StackPanel>
+                            <tabs:GeneralSettingsTab DataContext="{Binding General}"
+                                                     IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.General}}"/>
+                            <tabs:AudioSettingsTab DataContext="{Binding Audio}"
+                                                   IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Audio}}"/>
+                            <tabs:DictionarySettingsTab DataContext="{Binding Dictionary}"
+                                                        IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Dictionary}}"/>
+                            <tabs:EngineSettingsTab DataContext="{Binding Engine}"
+                                                    StatusMessage="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ModelStatusMessage}"
+                                                    IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Engine}}"/>
+                            <tabs:EngineManagementTab DataContext="{Binding EngineManagement}"
+                                                      StatusMessage="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ModelStatusMessage}"
+                                                      IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.EngineManagement}}"/>
+                            <tabs:HotkeysSettingsTab DataContext="{Binding Hotkeys}"
+                                                     StatusMessage="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ModelStatusMessage}"
+                                                     IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.Hotkeys}}"/>
+                            <tabs:HistorySettingsTab DataContext="{Binding History}"
+                                                     IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).SelectedTab, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AdvancedTab.History}}"/>
                         </Panel>
                     </ScrollViewer>
                 </Border>
