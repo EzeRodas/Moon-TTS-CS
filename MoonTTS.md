@@ -76,7 +76,7 @@ flowchart TD
 | **Avalonia — Shell & Services** | `MoonTTS.Avalonia/` | [shell-and-services.md](docs/modules/avalonia/shell-and-services.md) — `Program` (software rendering), `App` (DI + tray + global shortcuts), reflection-free `ViewLocator`, `MainWindow`, `SettingsWindow` (Quick `320 × 520` / Advanced `760 × 540`), `WindowService`, `LocalizationService` (`en`/`es` + custom locales), and `SingleInstanceService`. |
 | **Avalonia — ViewModels** | `MoonTTS.Avalonia/ViewModels/` | [viewmodels.md](docs/modules/avalonia/viewmodels.md) — `ViewModelBase`, `MainViewModel`, `SettingsViewModel` (250 ms debounced auto-save + live hot-reload), and child ViewModels (`Dictionary`, `History`, `Hotkeys`, `EngineManagement`). |
 | **Engine Workers** | `Engines/{Kitten,Kokoro,Mbrola}/` | [kitten.md](docs/modules/engines/kitten.md) (KittenTTS 2.0 ONNX + `NpzVoiceLoader` + `EspeakPhonemizer`) · [kokoro.md](docs/modules/engines/kokoro.md) (Kokoro ONNX + `PruneUnusedKokoroVoices`) · [mbrola.md](docs/modules/engines/mbrola.md) (eSpeak NG + MBROLA diphone + 4-tap Catmull-Rom cubic resampling, 49 curated voices across 36 BCP-47 locales / 30 languages). |
-| **Testing** | `MoonTTS.Tests/` | [testing.md](docs/testing.md) — 5-tier xUnit suite (**1,192 passing tests**, 0 warnings/errors), hand-written AOT-safe fakes, compile-linked engine tests, and Stryker.NET 5.2.0 mutation testing. |
+| **Testing** | `MoonTTS.Tests/` | [testing.md](docs/testing.md) — 5-tier xUnit suite with OS-aware `[OsFact]`/`[OsTheory]` filtering (**1,249 passing tests on Linux, 0 Skipped**, plus compiled Windows & macOS suites verified by `.github/workflows/tests.yml`), hand-written AOT-safe fakes, compile-linked engine tests, and Stryker.NET 5.2.0 mutation testing. |
 
 ---
 
@@ -86,7 +86,7 @@ flowchart TD
 # Build entire solution
 dotnet build MoonTTS.slnx
 
-# Run full unit test suite (1,192 tests)
+# Run full unit test suite (automatically runs cross-platform + current OS tests, 0 Skipped)
 dotnet test MoonTTS.Tests/MoonTTS.Tests.csproj
 
 # Run GUI / CLI in development mode

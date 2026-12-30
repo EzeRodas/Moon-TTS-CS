@@ -1,5 +1,6 @@
 using MoonTTS.Core.Utilities;
 using MoonTTS.Domain.Interfaces;
+using MoonTTS.Tests.Attributes;
 using Xunit;
 
 namespace MoonTTS.Tests.Core;
@@ -12,6 +13,9 @@ namespace MoonTTS.Tests.Core;
             - AllDirectories_WhenResolverThrows_ReturnsFailureWithException()
             - DerivedDirectories_WhenConfigResolverFails_PropagateFailure()
             - DefaultInstance_OnCurrentPlatform_ReturnsValidRootedPaths()
+            - DefaultInstance_OnLinux_ResolvesExpectedXdgDirectories()
+            - DefaultInstance_OnWindows_ResolvesExpectedAppDataDirectories()
+            - DefaultInstance_OnMacOS_ResolvesExpectedApplicationSupportDirectories()
 */
 
 /* Unit tests for PlatformPathProvider dynamic path resolution and failure handling */
@@ -190,30 +194,72 @@ public sealed class PlatformPathProviderTests
         Assert.True(history.IsSuccess && Path.IsPathRooted(history.Value));
         Assert.True(profiles.IsSuccess && Path.IsPathRooted(profiles.Value));
         Assert.True(locales.IsSuccess && Path.IsPathRooted(locales.Value));
+    }
 
-        /* Read-only verification of Linux/POSIX XDG path resolution without mutating process env vars */
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsMacCatalyst())
-        {
-            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string? xdgConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-            string expectedConfigBase = !string.IsNullOrEmpty(xdgConfig) && Path.IsPathRooted(xdgConfig)
-                ? xdgConfig
-                : Path.Combine(userProfile, ".config");
-            string? xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
-            string expectedDataBase = !string.IsNullOrEmpty(xdgData) && Path.IsPathRooted(xdgData)
-                ? xdgData
-                : Path.Combine(userProfile, ".local", "share");
+    /* Verifies Linux XDG_CONFIG_HOME and XDG_DATA_HOME path resolution without mutating process env vars */
+    [OsFact(TargetOs.Linux)]
+    public void DefaultInstance_OnLinux_ResolvesExpectedXdgDirectories()
+    {
+        // Arrange
+        IPathProvider provider = PlatformPathProvider.Default;
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string? xdgConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        string expectedConfigBase = !string.IsNullOrEmpty(xdgConfig) && Path.IsPathRooted(xdgConfig)
+            ? xdgConfig
+            : Path.Combine(userProfile, ".config");
+        string? xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        string expectedDataBase = !string.IsNullOrEmpty(xdgData) && Path.IsPathRooted(xdgData)
+            ? xdgData
+            : Path.Combine(userProfile, ".local", "share");
 
-            string expectedConfigRoot = Path.Combine(expectedConfigBase, "Moon-TTS");
-            string expectedDataRoot = Path.Combine(expectedDataBase, "Moon-TTS");
+        string expectedConfigRoot = Path.Combine(expectedConfigBase, "Moon-TTS");
+        string expectedDataRoot = Path.Combine(expectedDataBase, "Moon-TTS");
 
-            Assert.Equal(expectedConfigRoot, config.Value);
-            Assert.Equal(Path.Combine(expectedConfigRoot, "logs"), logs.Value);
-            Assert.Equal(Path.Combine(expectedDataRoot, "models"), models.Value);
-            Assert.Equal(Path.Combine(expectedDataRoot, "engines"), engines.Value);
-            Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "history"), history.Value);
-            Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "profiles"), profiles.Value);
-            Assert.Equal(Path.Combine(expectedConfigRoot, "locales"), locales.Value);
-        }
+        // Act & Assert
+        Assert.Equal(expectedConfigRoot, provider.GetConfigDirectory().Value);
+        Assert.Equal(Path.Combine(expectedConfigRoot, "logs"), provider.GetLogsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedDataRoot, "models"), provider.GetModelsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedDataRoot, "engines"), provider.GetEnginesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "history"), provider.GetHistoryDirectory().Value);
+        Assert.Equal(Path.Combine(expectedConfigRoot, "audio", "profiles"), provider.GetProfilesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedConfigRoot, "locales"), provider.GetLocalesDirectory().Value);
+    }
+
+    /* Verifies Windows ApplicationData path resolution for config and data directories */
+    [OsFact(TargetOs.Windows)]
+    public void DefaultInstance_OnWindows_ResolvesExpectedAppDataDirectories()
+    {
+        // Arrange
+        IPathProvider provider = PlatformPathProvider.Default;
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string expectedRoot = Path.Combine(appData, "Moon-TTS");
+
+        // Act & Assert
+        Assert.Equal(expectedRoot, provider.GetConfigDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "logs"), provider.GetLogsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "models"), provider.GetModelsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "engines"), provider.GetEnginesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "audio", "history"), provider.GetHistoryDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "audio", "profiles"), provider.GetProfilesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "locales"), provider.GetLocalesDirectory().Value);
+    }
+
+    /* Verifies macOS Application Support path resolution for config and data directories */
+    [OsFact(TargetOs.MacOS)]
+    public void DefaultInstance_OnMacOS_ResolvesExpectedApplicationSupportDirectories()
+    {
+        // Arrange
+        IPathProvider provider = PlatformPathProvider.Default;
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string expectedRoot = Path.Combine(userProfile, "Library", "Application Support", "Moon-TTS");
+
+        // Act & Assert
+        Assert.Equal(expectedRoot, provider.GetConfigDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "logs"), provider.GetLogsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "models"), provider.GetModelsDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "engines"), provider.GetEnginesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "audio", "history"), provider.GetHistoryDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "audio", "profiles"), provider.GetProfilesDirectory().Value);
+        Assert.Equal(Path.Combine(expectedRoot, "locales"), provider.GetLocalesDirectory().Value);
     }
 }

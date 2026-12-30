@@ -2,6 +2,7 @@ using MoonTTS.Core.Services;
 using MoonTTS.Domain.Common;
 using MoonTTS.Domain.Interfaces;
 using MoonTTS.Domain.ValueObjects;
+using MoonTTS.Tests.Attributes;
 using MoonTTS.Tests.Fakes;
 using Xunit;
 
@@ -220,14 +221,11 @@ public sealed class DownloadManagerTests : IDisposable
     }
 
     /* Verifies IsModelDownloaded rejects whitespace and backslash names even when a literal file exists inside engineDir */
-    [Theory]
+    [OsTheory(TargetOs.Unix)]
     [InlineData("   ")]
     [InlineData("..\\evil.bin")]
     public void IsModelDownloaded_WithLiteralUnsafeNameInsideEngineDir_ReturnsFalse(string unsafeFileName)
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
         // Arrange
         ModelMetadata model = CreateModel("kokoro", "unsafe-literal", unsafeFileName);
         _registry.Models.Add(model);

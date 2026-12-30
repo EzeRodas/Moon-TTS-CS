@@ -95,7 +95,7 @@ public class WindowsShortcutHook : IGlobalShortcutHook
     }
 
     /* Maps normalized ShortcutCombo key names to Win32 virtual-key codes */
-    private static bool TryGetVirtualKey(string mainKey, out uint vk)
+    internal static bool TryGetVirtualKey(string mainKey, out uint vk)
     {
         vk = 0;
         string key = mainKey.Trim().ToUpperInvariant();

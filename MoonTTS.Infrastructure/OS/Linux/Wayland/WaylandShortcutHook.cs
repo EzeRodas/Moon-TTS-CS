@@ -250,14 +250,14 @@ public class WaylandShortcutHook : IGlobalShortcutHook
     }
 
     /* Appends a sanitized trigger token to the shortcut ID so portal backends honor changed triggers */
-    private static string BuildPortalShortcutId(string logicalId, string trigger)
+    internal static string BuildPortalShortcutId(string logicalId, string trigger)
     {
         string sanitizedTrigger = trigger.Replace('+', '_');
         return $"{logicalId}{TriggerSeparator}{sanitizedTrigger}";
     }
 
     /* Strips the trigger suffix from a portal shortcut ID before notifying listeners */
-    private static string ExtractLogicalShortcutId(string portalShortcutId)
+    internal static string ExtractLogicalShortcutId(string portalShortcutId)
     {
         int sepIndex = portalShortcutId.LastIndexOf(TriggerSeparator, StringComparison.Ordinal);
         return sepIndex >= 0 ? portalShortcutId[..sepIndex] : portalShortcutId;
@@ -318,7 +318,7 @@ public class WaylandShortcutHook : IGlobalShortcutHook
     }
 
     /* Applies the expected formatting for Wayland / GTK */
-    private string FormatForWayland(ShortcutCombo combo)
+    internal static string FormatForWayland(ShortcutCombo combo)
     {
         var parts = new List<string>();
 

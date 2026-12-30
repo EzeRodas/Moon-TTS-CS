@@ -166,7 +166,7 @@ public class X11ShortcutHook : IGlobalShortcutHook
     }
 
     /* Converts a normalized ShortcutCombo MainKey into X11's case-sensitive keysym name */
-    private static string FormatForX11Keysym(string mainKey)
+    internal static string FormatForX11Keysym(string mainKey)
     {
         string rawKey = mainKey.Trim();
         return rawKey.ToUpperInvariant() switch

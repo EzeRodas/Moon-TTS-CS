@@ -1,8 +1,10 @@
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using MoonTTS.Avalonia.Services;
 using MoonTTS.Domain.Entities;
 using MoonTTS.Infrastructure.Persistence;
+using MoonTTS.Tests.Attributes;
 using MoonTTS.Tests.Fakes;
 using Xunit;
 
@@ -348,12 +350,10 @@ public sealed class LocalizationServiceTests : IDisposable
     }
 
     /* Verifies an unreadable custom locale file triggers UnauthorizedAccessException fallback without throwing */
-    [Fact]
+    [OsFact(TargetOs.Unix)]
+    [UnsupportedOSPlatform("windows")]
     public void SetLanguage_WithUnreadableCustomFile_DoesNotThrowAndFallsBackToDefaults()
     {
-        if (OperatingSystem.IsWindows())
-            return;
-
         // Arrange
         string path = WriteCustomLocale("locked.json", """{"TrayOpen":"SHOULD_NOT_LOAD"}""");
         int changedCount = 0;

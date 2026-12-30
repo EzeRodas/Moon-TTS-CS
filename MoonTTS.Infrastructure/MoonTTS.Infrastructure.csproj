@@ -20,4 +20,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="MoonTTS.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -1,6 +1,7 @@
 using MoonTTS.Domain.ValueObjects;
 using MoonTTS.Engine.Protocol;
 using MoonTTS.Infrastructure.Tts;
+using MoonTTS.Tests.Attributes;
 using MoonTTS.Tests.Fakes;
 using Xunit;
 
@@ -456,7 +457,7 @@ public sealed class EngineCatalogTests : IDisposable
     }
 
     /* Verifies TryResolveExecutable rejects symlinks whose final target escapes the engine folder */
-    [Fact]
+    [OsFact(TargetOs.Unix)]
     public void GetEngines_WhenExecutableIsSymlinkPointingOutsideEngineFolder_RejectsEngine()
     {
         // Arrange
@@ -545,7 +546,7 @@ public sealed class EngineCatalogTests : IDisposable
     }
 
     /* Verifies TryResolveExecutable follows chained symlinks to their final target and rejects chains escaping the engine folder */
-    [Fact]
+    [OsFact(TargetOs.Unix)]
     public void GetEngines_WhenExecutableIsChainedSymlinkEscapingEngineFolder_RejectsEngine()
     {
         // Arrange

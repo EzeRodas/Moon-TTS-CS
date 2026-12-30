@@ -60,4 +60,4 @@ Deep-dive contracts, invariants, concurrency rules, and failure modes for every 
 
 ## 4. Testing & Verification
 
-- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture (1,192 passing tests), hand-written AOT-safe fakes, compile-linked pure C# engine tests, and Stryker.NET 5.2.0 mutation-testing workflow.
+- **Test Suite Overview:** [`docs/testing.md`](testing.md) — 5-tier xUnit architecture with OS-aware automatic filtering (`1,249` passing tests on Linux with `0 Skipped`, plus Windows and macOS host suites), hand-written AOT-safe fakes, compile-linked pure C# engine tests, multi-OS CI matrix, and Stryker.NET 5.2.0 mutation-testing workflow.
