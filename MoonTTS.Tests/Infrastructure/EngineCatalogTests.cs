@@ -26,6 +26,7 @@ namespace MoonTTS.Tests.Infrastructure;
             - GetEngines_WhenExecutableIsSymlinkPointingOutsideEngineFolder_RejectsEngine()
             - GetEngines_WhenManifestModelsContainNullEntry_SkipsNullAndValidatesRemainingModels()
             - GetEngines_WhenExecutableIsChainedSymlinkEscapingEngineFolder_RejectsEngine()
+            - RepoEngineManifests_PinAllUrlsAndProvideValidSha256Checksums()
 */
 
 /* Unit tests for EngineCatalog manifest discovery, lookup semantics, traversal protection, and refresh caching */
@@ -581,5 +582,55 @@ public sealed class EngineCatalogTests : IDisposable
         var valid = Assert.Single(engines);
         Assert.Equal("valid-engine", valid.Id);
         Assert.DoesNotContain(engines, e => e.Id == "chained-escape");
+    }
+
+    /* Verifies every shipped engine manifest pins immutable URLs and provides a valid 64-char SHA-256 checksum per file */
+    [Fact]
+    public void RepoEngineManifests_PinAllUrlsAndProvideValidSha256Checksums()
+    {
+        // Locate repository root relative to test output directory
+        string? dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "MoonTTS.slnx")))
+            dir = Directory.GetParent(dir)?.FullName;
+
+        Assert.NotNull(dir);
+        string[] engineFolders = ["Kokoro", "Kitten", "Mbrola"];
+        int totalFilesVerified = 0;
+
+        foreach (string folder in engineFolders)
+        {
+            string manifestPath = Path.Combine(dir!, "Engines", folder, EngineManifest.FileName);
+            Assert.True(File.Exists(manifestPath), $"Missing manifest: {manifestPath}");
+
+            string engineDir = Path.Combine(GetEnginesDir(), folder.ToLowerInvariant());
+            Directory.CreateDirectory(engineDir);
+            File.Copy(manifestPath, Path.Combine(engineDir, EngineManifest.FileName), overwrite: true);
+        }
+
+        var catalog = new EngineCatalog(_pathProvider);
+        var engines = catalog.GetEngines();
+        Assert.Equal(engineFolders.Length, engines.Count);
+
+        foreach (var engine in engines)
+        {
+            foreach (var model in engine.Models)
+            {
+                Assert.NotNull(model.FileChecksums);
+                foreach (var (fileName, url) in model.DownloadFiles)
+                {
+                    Assert.DoesNotContain("/main/", url, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("/master/", url, StringComparison.OrdinalIgnoreCase);
+                    Assert.True(
+                        model.FileChecksums!.TryGetValue(fileName, out string? sha256)
+                        && !string.IsNullOrEmpty(sha256)
+                        && sha256.Length == 64
+                        && sha256.All(Uri.IsHexDigit),
+                        $"Missing or invalid SHA-256 checksum for '{engine.Id}/{model.Id.ModelName}/{fileName}'.");
+                    totalFilesVerified++;
+                }
+            }
+        }
+
+        Assert.True(totalFilesVerified >= 100);
     }
 }

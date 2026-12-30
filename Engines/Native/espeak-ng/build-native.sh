@@ -18,18 +18,42 @@ esac
 NPROC="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 ESPEAK_VERSION="1.52.0"
+ESPEAK_SHA256="bb4338102ff3b49a81423da8a1a158b420124b055b60fa76cfb4b18677130a23"
+MBROLA_COMMIT="274dead162f2826dc38c208fba92efeddb724c33"
+MBROLA_SHA256="eb8b9da0fe3dfd3780e5a1b391189a334f96f2a5741771ed5bed819d4451c792"
 ESPEAK_URL="https://github.com/espeak-ng/espeak-ng/archive/refs/tags/${ESPEAK_VERSION}.tar.gz"
-MBROLA_URL="https://github.com/numediart/MBROLA/archive/refs/heads/master.tar.gz"
+MBROLA_URL="https://github.com/numediart/MBROLA/archive/${MBROLA_COMMIT}.tar.gz"
+
+verify_sha256() {
+    local file="$1"
+    local expected="$2"
+    local actual
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum "$file" | awk '{print tolower($1)}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        actual="$(shasum -a 256 "$file" | awk '{print tolower($1)}')"
+    else
+        echo "Error: neither sha256sum nor shasum is available to verify $file" >&2
+        exit 1
+    fi
+    if [ "$actual" != "$expected" ]; then
+        echo "Error: SHA-256 mismatch for $file (expected $expected, got $actual)" >&2
+        exit 1
+    fi
+}
 
 echo "[1/5] Downloading eSpeak NG ${ESPEAK_VERSION} and MBROLA sources..."
 curl -fsSL "$ESPEAK_URL" -o "$WORK_DIR/espeak-ng.tar.gz"
 curl -fsSL "$MBROLA_URL" -o "$WORK_DIR/mbrola.tar.gz"
 
+verify_sha256 "$WORK_DIR/espeak-ng.tar.gz" "$ESPEAK_SHA256"
+verify_sha256 "$WORK_DIR/mbrola.tar.gz" "$MBROLA_SHA256"
+
 tar -xzf "$WORK_DIR/espeak-ng.tar.gz" -C "$WORK_DIR"
 tar -xzf "$WORK_DIR/mbrola.tar.gz" -C "$WORK_DIR"
 
 ESPEAK_SRC="$WORK_DIR/espeak-ng-${ESPEAK_VERSION}"
-MBROLA_SRC="$WORK_DIR/MBROLA-master"
+MBROLA_SRC="$WORK_DIR/MBROLA-${MBROLA_COMMIT}"
 
 echo "[2/5] Patching and compiling MBROLA LibOneChannel in-memory engine..."
 python3 - "$MBROLA_SRC/Parser/input_fifo.c" "$MBROLA_SRC/LibOneChannel/onechannel.c" <<'PY'

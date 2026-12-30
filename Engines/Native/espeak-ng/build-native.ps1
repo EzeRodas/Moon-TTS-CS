@@ -38,14 +38,22 @@ try {
     }
 
     $EspeakVersion = "1.52.0"
+    $EspeakSha256 = "bb4338102ff3b49a81423da8a1a158b420124b055b60fa76cfb4b18677130a23"
+    $MbrolaCommit = "274dead162f2826dc38c208fba92efeddb724c33"
+    $MbrolaSha256 = "eb8b9da0fe3dfd3780e5a1b391189a334f96f2a5741771ed5bed819d4451c792"
     $EspeakUrl = "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/$EspeakVersion.tar.gz"
-    $MbrolaUrl = "https://github.com/numediart/MBROLA/archive/refs/heads/master.tar.gz"
+    $MbrolaUrl = "https://github.com/numediart/MBROLA/archive/$MbrolaCommit.tar.gz"
 
     Write-Host "[1/5] Downloading eSpeak NG $EspeakVersion and MBROLA sources..."
     & curl.exe -fsSL $EspeakUrl -o "$WorkDir\espeak-ng.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw "Failed to download espeak-ng.tar.gz" }
     & curl.exe -fsSL $MbrolaUrl -o "$WorkDir\mbrola.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw "Failed to download mbrola.tar.gz" }
+
+    $ActualEspeakSha = (Get-FileHash -Path "$WorkDir\espeak-ng.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualEspeakSha -ne $EspeakSha256) { throw "SHA-256 mismatch for espeak-ng.tar.gz (expected $EspeakSha256, got $ActualEspeakSha)" }
+    $ActualMbrolaSha = (Get-FileHash -Path "$WorkDir\mbrola.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualMbrolaSha -ne $MbrolaSha256) { throw "SHA-256 mismatch for mbrola.tar.gz (expected $MbrolaSha256, got $ActualMbrolaSha)" }
 
     # Extract tarballs (exclude Unix symlink src/include/espeak/speak_lib.h and copy header explicitly)
     & tar.exe --exclude="*/src/include/espeak/speak_lib.h" -xzf "$WorkDir\espeak-ng.tar.gz" -C $WorkDir
@@ -54,7 +62,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Failed to extract mbrola.tar.gz" }
 
     $EspeakSrc = Join-Path $WorkDir "espeak-ng-$EspeakVersion"
-    $MbrolaSrc = Join-Path $WorkDir "MBROLA-master"
+    $MbrolaSrc = Join-Path $WorkDir "MBROLA-$MbrolaCommit"
 
     New-Item -ItemType Directory -Force -Path "$EspeakSrc\src\include\espeak" | Out-Null
     Copy-Item "$EspeakSrc\src\include\espeak-ng\speak_lib.h" "$EspeakSrc\src\include\espeak\speak_lib.h" -Force
